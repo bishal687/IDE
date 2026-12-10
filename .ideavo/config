@@ -1,0 +1,63 @@
+{
+  "systemSetup": [
+    {
+      "name": "Install uv",
+      "command": "curl -LsSf https://astral.sh/uv/install.sh | sh"
+    },
+    {
+      "name": "Install Python 3.11",
+      "command": "$HOME/.local/bin/uv python install 3.11"
+    }
+  ],
+  "templateName": "custom",
+  "projectDependencies": [
+    {
+      "name": "Create Virtual Environment",
+      "command": "$HOME/.local/bin/uv venv --python 3.11 --seed .venv"
+    },
+    {
+      "name": "Install Dependencies",
+      "command": ".venv/bin/python -m pip install -e '.[dev]'"
+    }
+  ],
+  "codeChecks": [
+    {
+      "name": "Run Quality Checks",
+      "command": "QT_QPA_PLATFORM=offscreen .venv/bin/python scripts/check.py"
+    }
+  ],
+  "buildSteps": [
+    {
+      "name": "Build Package",
+      "command": ".venv/bin/python -m pip wheel --no-deps --wheel-dir dist ."
+    }
+  ],
+  "runStep": [
+    {
+      "name": "Run Desktop App",
+      "command": "QT_QPA_PLATFORM=offscreen .venv/bin/python -m aura --port 4000",
+      "port": 4000
+    }
+  ],
+  "deploySteps": [],
+  "cleanupFiles": [
+    ".env",
+    ".venv",
+    ".pytest_cache",
+    ".ruff_cache",
+    "build",
+    "dist",
+    "**/__pycache__",
+    "**/*.egg-info",
+    "**/.coverage",
+    "**/coverage.xml",
+    "**/htmlcov"
+  ],
+  "packageManager": "pip",
+  "envPaths": [
+    {
+      "name": "default",
+      "path": ".env"
+    }
+  ]
+}
