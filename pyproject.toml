@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kali-ide"
+version = "0.2.0"
+description = "KALI IDE - local-first autonomous AI coding environment"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "PySide6>=6.7",
+  "pydantic>=2.7",
+  "platformdirs>=4.2",
+  "httpx>=0.27",
+  "keyring>=24.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2",
+  "pytest-qt>=4.4",
+  "ruff>=0.5",
+  "watchfiles>=0.24",
+]
+
+[project.scripts]
+kali = "aura.app:main"
+# Kept so existing shortcuts and notes keep working after the rename.
+aura-ide = "aura.app:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+# Local tooling and runtime folders are not project source.
+extend-exclude = [".freebuff", ".workbuddy-ai", ".local", "src/aura_ide.egg-info"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Long single-line tool and model description strings; wrapping them hurts readability.
+"src/aura/tools/agent_tools.py" = ["E501"]
+"src/aura/ai/model_registry.py" = ["E501"]
+"src/aura/ui/theme/tokens.py" = ["E501"]
