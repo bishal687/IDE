@@ -14,6 +14,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from aura.core.config import data_dir
 from urllib.error import URLError
@@ -158,7 +159,12 @@ class OllamaRuntimeManager:
             st.error = "Ollama was started but the local API did not become reachable."
         return st
 
-    def stop(self, *, force: bool = False) -> OllamaRuntimeStatus:
+    def stop(self, *, force: bool = False, confirmed: bool = False) -> OllamaRuntimeStatus:
+        """Stop the Kali-managed Ollama process.
+
+        A stop without ``force`` requires ``confirmed``; it is never performed
+        silently. ``force`` escalates the termination signal.
+        """
         managed = self._load_state()
         pid = managed.get("pid")
         owned = bool(managed.get("owned_by_kali"))
@@ -169,10 +175,11 @@ class OllamaRuntimeManager:
         if not _pid_alive(int(pid)):
             self._clear_state()
             return self.status()
-        if not force:
-            # Caller must confirm; this method only stops owned processes.
-            pass
-        _terminate_pid(int(pid))
+        if not force and not confirmed:
+            st = self.status()
+            st.error = "Stopping the managed Ollama service requires confirmation."
+            return st
+        _terminate_pid(int(pid), force=force)
         self._clear_state()
         return self.status()
 
@@ -346,7 +353,15 @@ class OllamaRuntimeManager:
         if self.state_path is None:
             return
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        tmp_path = self.state_path.with_name(f"{self.state_path.name}.{uuid4().hex}.tmp")
+        try:
+            tmp_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+            os.replace(tmp_path, self.state_path)
+        except OSError:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
     def _clear_state(self) -> None:
         if self.state_path is None:
@@ -381,11 +396,11 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
-def _terminate_pid(pid: int) -> None:
+def _terminate_pid(pid: int, *, force: bool = False) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10, check=False)
         return
     try:
-        os.kill(pid, 15)
+        os.kill(pid, 9 if force else 15)
     except OSError:
         return

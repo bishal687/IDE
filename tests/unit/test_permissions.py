@@ -1,5 +1,5 @@
 """Unit tests for the local permission policy and diff renderer."""
-from aura.core.permissions import decide, is_blocked, is_install, normalize_mode
+from aura.core.permissions import check_command_policy, decide, is_blocked, is_install, normalize_mode
 from aura.ui.widgets.diff_view import diff_lines
 
 
@@ -25,19 +25,40 @@ def test_trusted_allows_ordinary_work() -> None:
 def test_trusted_asks_for_risky_work() -> None:
     assert decide("trusted", "delete_file", {"path": "a.py"}) == "ask"
     assert decide("trusted", "run_command", {"command": "pip install fastapi"}) == "ask"
-    assert decide("trusted", "run_command", {"command": "sudo apt update"}) == "ask"
-    assert decide("trusted", "run_command", {"command": "rm -rf /"}) == "ask"
+    assert decide("trusted", "run_command", {"command": "sudo apt update"}) == "deny"
+    assert decide("trusted", "run_command", {"command": "rm -rf /"}) == "deny"
 
 
 def test_advanced_allows_more_but_not_blocked_commands() -> None:
     assert decide("advanced", "delete_file", {"path": "a.py"}) == "allow"
     assert decide("advanced", "run_command", {"command": "npm install left-pad"}) == "allow"
-    assert decide("advanced", "run_command", {"command": "git push --force"}) == "ask"
+    assert decide("advanced", "run_command", {"command": "git push --force"}) == "deny"
 
 
-def test_custom_deny_patterns_override_defaults() -> None:
-    assert decide("trusted", "run_command", {"command": "echo hi"}, [r"echo"]) == "ask"
-    assert decide("advanced", "run_command", {"command": "echo hi"}, [r"echo"]) == "ask"
+def test_user_deny_patterns_cannot_weaken_the_defaults() -> None:
+    assert decide("trusted", "run_command", {"command": "pytest -q"}, [r"echo"]) == "allow"
+    assert decide("trusted", "run_command", {"command": "echo hi"}, [r"echo"]) == "deny"
+    assert decide("advanced", "run_command", {"command": "echo hi"}, [r"echo"]) == "deny"
+
+
+def test_destructive_variants_are_hard_denied() -> None:
+    variants = [
+        "rm -rf /",
+        "rm -fr /",
+        "sudo rm -rf /",
+        "bash -c 'rm -rf /'",
+        "rm -rf ~",
+    ]
+    for command in variants:
+        for mode in ("supervised", "trusted", "advanced"):
+            assert decide(mode, "run_command", {"command": command}) == "deny", command
+            assert check_command_policy(mode, command)[0] == "deny", command
+        assert is_blocked(command)
+
+
+def test_ordinary_deletions_still_ask() -> None:
+    assert decide("trusted", "run_command", {"command": "rm -f build/tmp.log"}) == "allow"
+    assert decide("trusted", "delete_file", {"path": "a.py"}) == "ask"
 
 
 def test_command_helpers() -> None:

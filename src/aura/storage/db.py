@@ -172,6 +172,27 @@ LATEST_VERSION = MIGRATIONS[-1][0]
 SCHEMA = _SCHEMA_V1
 
 
+def _split_statements(script: str) -> list[str]:
+    """Split a migration script into individual SQL statements."""
+    statements: list[str] = []
+    buffer = ""
+    for line in script.splitlines():
+        if not line.strip():
+            continue
+        buffer += line + "\n"
+        if sqlite3.complete_statement(buffer):
+            statements.append(buffer.strip())
+            buffer = ""
+    if buffer.strip():
+        statements.append(buffer.strip())
+    return statements
+
+
+def _project_key(root: str) -> str:
+    """Normalised, case-insensitive key used to match project roots."""
+    return os.path.normcase(os.path.normpath(str(root))).casefold()
+
+
 @dataclass
 class SessionRecord:
     id: str
@@ -281,7 +302,8 @@ class Storage:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.path))
+        conn = sqlite3.connect(str(self.path), timeout=30)
+        conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
@@ -293,9 +315,15 @@ class Storage:
             for version, script in MIGRATIONS:
                 if version <= current:
                     continue
-                conn.executescript(script)
-                conn.execute(f"PRAGMA user_version = {version}")
-                conn.commit()
+                try:
+                    conn.execute("BEGIN")
+                    for statement in _split_statements(script):
+                        conn.execute(statement)
+                    conn.execute(f"PRAGMA user_version = {version}")
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
 
     @property
     def schema_version(self) -> int:
@@ -514,39 +542,52 @@ class Storage:
     def get_or_create_project_id(self, root: str) -> str:
         """Return the existing project ID or register a project for ACP metadata."""
         resolved_root = str(Path(root).resolve())
-        normalized_root = os.path.normcase(os.path.normpath(resolved_root))
+        normalized_root = _project_key(resolved_root)
         now = time.time()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            rows = conn.execute("SELECT id, root FROM projects").fetchall()
-            for project_id, existing_root in rows:
-                existing = os.path.normcase(os.path.normpath(str(existing_root)))
-                if existing == normalized_root:
-                    conn.execute(
-                        "UPDATE projects SET last_opened = ? WHERE id = ?",
-                        (now, project_id),
-                    )
-                    return str(project_id)
+            existing_id = self._find_project_id(conn, normalized_root)
+            if existing_id is not None:
+                conn.execute(
+                    "UPDATE projects SET last_opened = ? WHERE id = ?",
+                    (now, existing_id),
+                )
+                return existing_id
 
             project_id = uuid.uuid5(uuid.NAMESPACE_URL, normalized_root).hex
             project_name = Path(resolved_root).name or resolved_root
-            conn.execute(
-                """
-                INSERT INTO projects (
-                    id, name, root, is_git, languages, instructions, is_trusted,
-                    created_at, last_opened
-                ) VALUES (?, ?, ?, ?, '', '', 0, ?, ?)
-                """,
-                (
-                    project_id,
-                    project_name,
-                    resolved_root,
-                    1 if (Path(resolved_root) / ".git").exists() else 0,
-                    now,
-                    now,
-                ),
-            )
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO projects (
+                        id, name, root, is_git, languages, instructions, is_trusted,
+                        created_at, last_opened
+                    ) VALUES (?, ?, ?, ?, '', '', 0, ?, ?)
+                    """,
+                    (
+                        project_id,
+                        project_name,
+                        resolved_root,
+                        1 if (Path(resolved_root) / ".git").exists() else 0,
+                        now,
+                        now,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                # Another root spelling already owns this project.
+                found = self._find_project_id(conn, normalized_root)
+                if found is None:
+                    raise
+                return found
         return project_id
+
+    @staticmethod
+    def _find_project_id(conn: sqlite3.Connection, normalized_root: str) -> str | None:
+        rows = conn.execute("SELECT id, root FROM projects").fetchall()
+        for project_id, existing_root in rows:
+            if _project_key(str(existing_root)) == normalized_root:
+                return str(project_id)
+        return None
 
     def save_kilo_session(self, record: KiloSessionRecord) -> None:
         now = time.time()

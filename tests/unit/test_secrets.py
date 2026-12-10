@@ -1,5 +1,30 @@
 """Tests for the secure credential storage."""
+import pytest
+
+from aura.core import secrets
 from aura.core.secrets import SecretStore, migrate_config_to_keyring
+
+
+def _secure_backend_available() -> bool:
+    """Whether a usable (working) OS keyring backend is present."""
+    if not secrets.KEYRING_AVAILABLE:
+        return False
+    store = SecretStore()
+    if not store.is_secure:
+        return False
+    try:
+        stored = store.set("aura_test_probe", "probe")
+        if stored:
+            store.delete("aura_test_probe")
+        return bool(stored)
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(
+    not _secure_backend_available(),
+    reason="no secure keyring backend available",
+)
 
 
 def test_secret_store_roundtrip(tmp_path):
@@ -8,11 +33,6 @@ def test_secret_store_roundtrip(tmp_path):
 
     # Store a credential
     success = store.set("test_provider", "test_key_12345")
-    # May fail if keyring is not available
-    if not store.is_secure:
-        assert success is False
-        return
-
     assert success is True
 
     # Retrieve the credential
@@ -32,9 +52,6 @@ def test_secret_store_nonexistent():
     """Test retrieving a credential that doesn't exist."""
     store = SecretStore()
 
-    if not store.is_secure:
-        return
-
     key = store.get("nonexistent_provider")
     assert key is None
 
@@ -42,9 +59,6 @@ def test_secret_store_nonexistent():
 def test_migrate_config_to_keyring():
     """Test migrating API keys from config to keyring."""
     store = SecretStore()
-
-    if not store.is_secure:
-        return
 
     config_dict = {
         "ai": {
@@ -84,9 +98,6 @@ def test_secret_store_is_secure():
 def test_secret_store_list_providers():
     """Test listing providers with stored credentials."""
     store = SecretStore()
-
-    if not store.is_secure:
-        return
 
     # Initially empty
     providers = store.list_providers()

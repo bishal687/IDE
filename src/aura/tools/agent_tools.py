@@ -5,11 +5,15 @@ import os
 import shutil
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 from aura.core.process_supervisor import ProcessSupervisor
 from aura.core.workspace import WorkspaceManager
+
+MIN_COMMAND_TIMEOUT = 5
+MAX_COMMAND_TIMEOUT = 600
 
 IGNORE_DIRS = {
     ".git", "__pycache__", "node_modules", ".venv", "venv", "dist", "build",
@@ -188,6 +192,7 @@ class AgentTools:
 
     def run_command(self, command: str, timeout: int = 120) -> dict[str, Any]:
         """Run a command through the shared supervisor and return its result."""
+        timeout = self._clamp_timeout(timeout)
         root = self._root()
         session = self.process_supervisor.start(
             command,
@@ -196,9 +201,20 @@ class AgentTools:
             timeout=timeout,
             scope="agent",
         )
-        result = self.process_supervisor.wait(session.id)
+        return self._collect(session.id, command, timeout)
+
+    def _clamp_timeout(self, timeout: int) -> int:
+        """Clamp a requested timeout into the supported [5, 600] second range."""
+        try:
+            value = int(timeout)
+        except (TypeError, ValueError):
+            value = 120
+        return max(MIN_COMMAND_TIMEOUT, min(MAX_COMMAND_TIMEOUT, value))
+
+    def _collect(self, session_id: str, command: str, timeout: int) -> dict[str, Any]:
+        result = self.process_supervisor.wait(session_id, timeout=timeout + 10)
         if result is None:
-            self.process_supervisor.stop(session.id)
+            self.process_supervisor.stop(session_id)
             raise ToolError(f"Command did not finish within {timeout}s")
         return {
             "command": command,
@@ -210,15 +226,37 @@ class AgentTools:
             "cancelled": result.cancelled,
         }
 
+    def _run_argv(self, argv: list[str], display: str, timeout: int, title: str) -> dict[str, Any]:
+        """Run an argument vector without a shell and collect its result."""
+        timeout = self._clamp_timeout(timeout)
+        root = self._root()
+        session = self.process_supervisor.start(
+            display,
+            cwd=str(root),
+            title=title,
+            timeout=timeout,
+            scope="agent",
+            argv=argv,
+        )
+        return self._collect(session.id, display, timeout)
+
     def run_python(self, code: str = "", file: str = "", timeout: int = 120) -> dict[str, Any]:
+        """Run Python code or a workspace file without invoking a shell."""
         if file:
-            self.workspace.resolve(file)
-            cmd = f'"{sys.executable}" "{file}"'
+            target = self.workspace.resolve(file)
+            argv = [sys.executable, str(target)]
+            display = f'"{sys.executable}" "{target}"'
         elif code:
-            cmd = f'"{sys.executable}" -c "{code.replace(chr(34), chr(92)+chr(34))}"'
+            root = self._root()
+            tmp_dir = root / ".aura" / "tmp"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            script = tmp_dir / f"{uuid.uuid4().hex}.py"
+            script.write_text(code, encoding="utf-8")
+            argv = [sys.executable, str(script)]
+            display = f'"{sys.executable}" "{script}"'
         else:
             raise ToolError("Provide code or file")
-        return self.run_command(cmd, timeout=timeout)
+        return self._run_argv(argv, display, timeout, "Agent python")
 
     def run_project(self, command: str = "", timeout: int = 120) -> dict[str, Any]:
         if command:

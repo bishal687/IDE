@@ -1,8 +1,12 @@
 """Unit tests for SQLite session persistence and audit logging."""
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
+import pytest
+
+from aura.storage import db as db_module
 from aura.storage.db import KiloSessionRecord, SessionRecord, Storage
 
 
@@ -179,3 +183,46 @@ def test_kilo_session_status_update_changes_activity(tmp_path: Path) -> None:
     assert record is not None
     assert record.status == "failed"
     assert record.last_activity > 0
+
+
+def test_connections_set_busy_timeout(tmp_path: Path) -> None:
+    st = _storage(tmp_path)
+    with st._connect() as conn:
+        timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    assert int(timeout) > 0
+
+
+def test_project_id_is_stable_for_case_variant_roots(tmp_path: Path) -> None:
+    st = _storage(tmp_path)
+    root = tmp_path / "MixedCase"
+    root.mkdir()
+
+    first = st.get_or_create_project_id(str(root))
+    second = st.get_or_create_project_id(str(root).swapcase())
+
+    assert first == second
+    assert len(st.list_projects()) == 1
+
+
+def test_failed_migration_rolls_back_and_keeps_user_version(tmp_path: Path, monkeypatch) -> None:
+    broken = (
+        "CREATE TABLE should_not_survive (id INTEGER);\n"
+        "INSERT INTO missing_table VALUES (1);\n"
+    )
+    monkeypatch.setattr(db_module, "MIGRATIONS", [(1, broken)])
+
+    path = tmp_path / "broken.db"
+    with pytest.raises(sqlite3.Error):
+        Storage(path)
+
+    conn = sqlite3.connect(str(path))
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+    finally:
+        conn.close()
+    assert version == 0
+    assert "should_not_survive" not in tables

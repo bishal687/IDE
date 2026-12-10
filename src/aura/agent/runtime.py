@@ -19,6 +19,7 @@ from aura.core.permissions import (
     decide,
     normalize_mode,
     redact_command_secrets,
+    redact_tool_args,
 )
 from aura.core.workspace import WorkspaceManager
 from aura.storage.checkpoints import CheckpointManager
@@ -27,6 +28,46 @@ from aura.tools.agent_tools import RISKY_TOOLS, TOOL_SCHEMAS, AgentTools, ToolEr
 
 _PARALLEL_READ_TOOLS = frozenset(READ_TOOLS - {"get_command_output"})
 _MAX_PARALLEL_READ_TOOLS = 4
+
+_MAX_TOOL_RESULT_CHARS = 14000
+_TOOL_RESULT_FIELD_CAPS = {
+    "stdout": 12000,
+    "stderr": 4000,
+    "content": 12000,
+    "output": 12000,
+    "text": 4000,
+    "message": 2000,
+}
+
+
+def _truncate_tool_result(result: Any, limit: int = _MAX_TOOL_RESULT_CHARS) -> str:
+    """Serialize a tool result to JSON, trimming long fields but keeping it valid."""
+    payload: dict[str, Any] = dict(result) if isinstance(result, dict) else {"result": result}
+    truncated = False
+    for key, cap in _TOOL_RESULT_FIELD_CAPS.items():
+        value = payload.get(key)
+        if isinstance(value, str) and len(value) > cap:
+            payload[key] = value[:cap] + f"\n...[truncated {len(value) - cap} chars]"
+            truncated = True
+    if truncated:
+        payload["truncated"] = True
+
+    text = json.dumps(payload, ensure_ascii=False)
+    while len(text) > limit:
+        candidates = [(key, value) for key, value in payload.items() if isinstance(value, str) and value]
+        if not candidates:
+            break
+        key, value = max(candidates, key=lambda item: len(item[1]))
+        keep = len(value) - (len(text) - limit)
+        if keep >= len(value):
+            keep = len(value) - 1
+        payload[key] = value[: max(0, keep)]
+        truncated = True
+        text = json.dumps(payload, ensure_ascii=False)
+    if truncated:
+        payload["truncated"] = True
+        text = json.dumps(payload, ensure_ascii=False)
+    return text
 
 
 class AgentExecutionError(RuntimeError):
@@ -323,7 +364,7 @@ class AgentRuntime:
                 self.storage.log_audit(
                     session_id=getattr(self, "_current_session_id", ""),
                     tool_name=name,
-                    args=args,
+                    args=redact_tool_args(args),
                     result=result if isinstance(result, dict) else None,
                     approved=not isinstance(result, dict) or not result.get("error"),
                 )
@@ -331,7 +372,7 @@ class AgentRuntime:
             # Audit logging must never break tool execution
             pass
 
-        return json.dumps(result, ensure_ascii=False)[:14000]
+        return _truncate_tool_result(result)
 
     async def _request_approval(
         self, name: str, args: dict[str, Any], old_text: str, new_text: str, on_approval
@@ -609,6 +650,15 @@ class AgentRuntime:
 
                 # Permission policy: ordinary local work may run automatically.
                 decision = decide(self.permission_mode, name, args, self.deny_patterns)
+
+                if decision == "deny":
+                    result = json.dumps(
+                        {"error": f"Tool '{name}' blocked by policy", "tool": name}
+                    )
+                    if on_tool_result is not None:
+                        on_tool_result(name, result)
+                    self._append_tool_message(session, call_id, name, result)
+                    continue
 
                 # Enhanced command policy for execution tools
                 if name in ("run_command", "run_python", "run_project"):

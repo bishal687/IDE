@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from aura.ai.model_catalog import recommend_profiles
@@ -165,3 +166,63 @@ def test_smoke_test_uses_generate_endpoint(tmp_path: Path, monkeypatch) -> None:
     assert seen["payload"]["model"] == "qwen2.5-coder:7b"
     assert seen["payload"]["stream"] is False
     assert res["response"] == "OK"
+
+
+def test_stop_without_confirmation_is_refused(tmp_path: Path, monkeypatch) -> None:
+    mgr = OllamaRuntimeManager(state_path=tmp_path / "ollama.json")
+    mgr._save_state({"pid": os.getpid(), "owned_by_kali": True, "base_url": "http://127.0.0.1:11434"})
+
+    killed: list[int] = []
+    monkeypatch.setattr("aura.integrations.ollama_runtime._pid_alive", lambda pid: True)
+    monkeypatch.setattr(
+        "aura.integrations.ollama_runtime._terminate_pid",
+        lambda pid, force=False: killed.append(pid),
+    )
+    monkeypatch.setattr(mgr, "status", lambda: type("S", (), {"error": ""})())
+
+    st = mgr.stop()
+    assert killed == []
+    assert "confirmation" in st.error.lower()
+    assert mgr._load_state().get("pid") == os.getpid()
+
+
+def test_stop_with_confirmation_terminates_process(tmp_path: Path, monkeypatch) -> None:
+    mgr = OllamaRuntimeManager(state_path=tmp_path / "ollama.json")
+    mgr._save_state({"pid": 4242, "owned_by_kali": True, "base_url": "http://127.0.0.1:11434"})
+
+    killed: list[tuple[int, bool]] = []
+    monkeypatch.setattr("aura.integrations.ollama_runtime._pid_alive", lambda pid: True)
+    monkeypatch.setattr(
+        "aura.integrations.ollama_runtime._terminate_pid",
+        lambda pid, force=False: killed.append((pid, force)),
+    )
+    monkeypatch.setattr(mgr, "status", lambda: type("S", (), {"error": ""})())
+
+    mgr.stop(confirmed=True)
+    assert killed == [(4242, False)]
+    assert mgr._load_state() == {}
+
+
+def test_stop_with_force_escalates_signal(tmp_path: Path, monkeypatch) -> None:
+    mgr = OllamaRuntimeManager(state_path=tmp_path / "ollama.json")
+    mgr._save_state({"pid": 4242, "owned_by_kali": True, "base_url": "http://127.0.0.1:11434"})
+
+    killed: list[tuple[int, bool]] = []
+    monkeypatch.setattr("aura.integrations.ollama_runtime._pid_alive", lambda pid: True)
+    monkeypatch.setattr(
+        "aura.integrations.ollama_runtime._terminate_pid",
+        lambda pid, force=False: killed.append((pid, force)),
+    )
+    monkeypatch.setattr(mgr, "status", lambda: type("S", (), {"error": ""})())
+
+    mgr.stop(force=True)
+    assert killed == [(4242, True)]
+
+
+def test_state_is_written_atomically(tmp_path: Path) -> None:
+    state_path = tmp_path / "ollama.json"
+    mgr = OllamaRuntimeManager(state_path=state_path)
+    mgr._save_state({"pid": 1, "owned_by_kali": True})
+
+    assert json.loads(state_path.read_text(encoding="utf-8"))["pid"] == 1
+    assert [p.name for p in tmp_path.iterdir()] == ["ollama.json"]

@@ -305,3 +305,48 @@ def test_model_connection_failure_raises_instead_of_completing(tmp_path: Path) -
         asyncio.run(rt.run(sid, "build a feature", on_status=statuses.append))
 
     assert statuses[-1].startswith("Error:")
+
+
+def test_large_tool_result_is_truncated_but_stays_valid_json(tmp_path: Path) -> None:
+    rt = _runtime(tmp_path, [("unused", [])])
+    rt.tools.read_file = lambda path: {"path": path, "content": "x" * 50000}
+
+    payload = rt._tool_dispatch("read_file", {"path": "big.txt"})
+    data = json.loads(payload)
+
+    assert data["truncated"] is True
+    assert len(data["content"]) < 50000
+    assert len(payload) <= 14100
+
+
+def test_audit_args_are_redacted(tmp_path: Path) -> None:
+    secret = "AKIAIOSFODNN7EXAMPLE"
+    turns = [("", [_tc("write_file", path="secret.txt", content=secret)]), ("ok", [])]
+    rt = _runtime(tmp_path, turns)
+    rt.set_permission_mode("trusted")
+    sid = rt.create_session().id
+
+    asyncio.run(rt.run(sid, "write the secret"))
+
+    with rt.storage._connect() as conn:
+        rows = conn.execute("SELECT args_json FROM audit_log").fetchall()
+
+    assert rows
+    for (args_json,) in rows:
+        assert secret not in args_json
+        assert "[REDACTED]" in args_json
+
+
+def test_denied_command_is_never_executed(tmp_path: Path) -> None:
+    marker = tmp_path / "should-not-exist.txt"
+    marker.write_text("keep", encoding="utf-8")
+    turns = [("", [_tc("run_command", command=f"rm -rf {marker}")]), ("ok", [])]
+    rt = _runtime(tmp_path, turns)
+    rt.set_permission_mode("trusted")
+    sid = rt.create_session().id
+
+    results: list[tuple[str, str]] = []
+    asyncio.run(rt.run(sid, "delete it", on_tool_result=lambda n, r: results.append((n, r))))
+
+    assert marker.exists()
+    assert results and "blocked by policy" in results[0][1]

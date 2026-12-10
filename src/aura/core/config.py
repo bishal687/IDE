@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -155,10 +156,14 @@ class ConfigService:
 
                 store = SecretStore()
                 if store.is_secure:
+                    before = json.dumps(data, sort_keys=True, default=str)
                     data = migrate_config_to_keyring(data, store)
-                    if "ai" in data and "api_key" in data["ai"]:
-                        if data["ai"]["api_key"]:
-                            self._migrated = True
+                    if json.dumps(data, sort_keys=True, default=str) != before:
+                        self._migrated = True
+                        try:
+                            self._write_text(json.dumps(data, indent=2))
+                        except OSError:
+                            pass
                 self.config = AppConfig.model_validate(data)
             except Exception:
                 # A broken or old config file must never block startup.
@@ -166,9 +171,25 @@ class ConfigService:
         return apply_env_overrides(self.config)
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = self.config.model_dump()
-        self.path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        self._write_text(json.dumps(payload, indent=2))
+
+    def _write_text(self, text: str) -> None:
+        """Write the config file atomically (temp file plus os.replace)."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, self.path)
+        except OSError:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            raise
 
     def add_recent_workspace(self, workspace: str) -> None:
         ws = str(Path(workspace))

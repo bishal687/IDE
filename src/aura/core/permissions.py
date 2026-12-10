@@ -8,15 +8,16 @@ Modes
 -----
 supervised  Read tools run. Every file write, delete and command asks first.
 trusted     Ordinary local development runs automatically: reads, edits, file
-            creation and normal commands (tests, lint, builds). Deletes, installs,
-            privileged commands and deny-pattern matches still ask.
-advanced    Everything runs except deny-pattern matches, which still ask.
+            creation and normal commands (tests, lint, builds). Deletes and
+            installs still ask.
+advanced    Everything runs except deny-pattern matches, which are refused.
 """
 from __future__ import annotations
 
 import re
+from typing import Any
 
-from aura.agent.policy import ApprovalDecision, classify_command, redact_secrets
+from aura.agent.policy import ApprovalDecision, classify_command, redact_args, redact_secrets
 
 MODES = ("supervised", "trusted", "advanced")
 MODE_LABELS = {"supervised": "Supervised", "trusted": "Trusted", "advanced": "Advanced"}
@@ -35,6 +36,7 @@ EXEC_TOOLS = {"run_command", "run_python", "run_project"}
 
 DEFAULT_DENY_PATTERNS = [
     r"\brm\s+-rf\s+[/~]",
+    r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+(?:[/~]|\./|\.\./)",
     r"\bformat\b",
     r"\bmkfs\b",
     r"\bdd\s+if=",
@@ -73,10 +75,17 @@ def command_text(args: dict) -> str:
 
 
 def is_blocked(command: str, patterns: list[str] | None = None) -> bool:
+    """Whether a command matches a deny pattern.
+
+    The built-in deny patterns are always applied; user patterns can only
+    add to them, never weaken them.
+    """
     if not command:
         return False
     if patterns:
-        return any(re.search(p, command, re.IGNORECASE) for p in patterns)
+        return any(re.search(p, command, re.IGNORECASE) for p in patterns) or bool(
+            _DENY_RE.search(command)
+        )
     return bool(_DENY_RE.search(command))
 
 
@@ -85,10 +94,13 @@ def is_install(command: str) -> bool:
 
 
 def decide(mode: str, tool: str, args: dict, deny_patterns: list[str] | None = None) -> str:
-    """Return ``allow`` or ``ask`` for this tool call."""
+    """Return ``allow``, ``ask`` or ``deny`` for this tool call."""
     mode = normalize_mode(mode)
     command = command_text(args)
-    blocked = is_blocked(command, deny_patterns)
+
+    # Deny patterns are a hard refusal in every mode.
+    if is_blocked(command, deny_patterns):
+        return "deny"
 
     if mode == "supervised":
         return "allow" if tool in READ_TOOLS else "ask"
@@ -99,18 +111,18 @@ def decide(mode: str, tool: str, args: dict, deny_patterns: list[str] | None = N
         if tool == "delete_file":
             return "ask"
         if tool in EXEC_TOOLS:
-            return "ask" if blocked or is_install(command) else "allow"
+            return "ask" if is_install(command) else "allow"
         return "ask"
 
-    # advanced: broad automation, but never silently run blocked commands
-    return "ask" if blocked else "allow"
+    # advanced: broad automation
+    return "allow"
 
 
 def describe(mode: str) -> str:
     return {
         "supervised": "Read tools run. Edits, deletes and commands ask first.",
         "trusted": "Edits, file creation and normal commands run. Deletes and installs ask.",
-        "advanced": "All tools run. Deny-pattern commands still ask.",
+        "advanced": "All tools run. Deny-pattern commands are always refused.",
     }.get(normalize_mode(mode), "")
 
 
@@ -127,6 +139,11 @@ def redact_command_secrets(command: str) -> str:
     return redact_secrets(command)
 
 
+def redact_tool_args(args: Any) -> Any:
+    """Redact secrets inside tool arguments before they are logged."""
+    return redact_args(args)
+
+
 def check_command_policy(mode: str, command: str, deny_patterns: list[str] | None = None) -> tuple[str, str]:
     """Check a command against the policy.
 
@@ -139,9 +156,9 @@ def check_command_policy(mode: str, command: str, deny_patterns: list[str] | Non
     if cmd_class.value == "blocked":
         return "deny", f"Command is blocked: {command[:100]}"
 
-    # Check deny patterns
+    # Check deny patterns: a match is a hard refusal, not a prompt.
     if is_blocked(command, deny_patterns):
-        return "ask", "Command matches deny pattern"
+        return "deny", "Command matches deny pattern"
 
     # Apply mode-based logic
     if mode == "supervised":

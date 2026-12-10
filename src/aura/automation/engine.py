@@ -1,8 +1,13 @@
 ﻿"""Core automation engine: persistence, execution, and schedule checks."""
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import json
+import os
+import shlex
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -18,6 +23,7 @@ from aura.automation.models import (
     Workflow,
 )
 from aura.core.config import data_dir
+from aura.core.permissions import check_command_policy
 from aura.integrations.git import GitAdapter
 
 
@@ -338,9 +344,9 @@ class AutomationEngine:
         if pyproject.exists():
             text = pyproject.read_text(encoding="utf-8", errors="replace").lower()
             if "pytest" in text and ("test" in script_keys or "tests" in script_keys):
-                return "python -m pytest"
+                return f"{sys.executable} -m pytest"
             if "ruff" in text and "lint" in script_keys:
-                return "python -m ruff check ."
+                return f"{sys.executable} -m ruff check ."
         makefile = root / "Makefile"
         if makefile.exists():
             text = makefile.read_text(encoding="utf-8", errors="replace")
@@ -352,23 +358,63 @@ class AutomationEngine:
     def _run_command(self, command: str, *, timeout: int) -> str:
         if not command.strip():
             raise ValueError("Command is empty.")
+        mode, deny_patterns = self._permission_context()
+        decision, reason = check_command_policy(mode, command, deny_patterns)
+        if decision == "deny":
+            raise RuntimeError(f"Command blocked by policy: {reason}")
         root = self.state.workspace.root
         cwd = str(root) if root else None
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            shell=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=max(1, timeout),
-        )
+        argv = self._split_command(command)
+        if argv:
+            completed = subprocess.run(
+                argv,
+                cwd=cwd,
+                shell=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=max(1, timeout),
+            )
+        else:
+            completed = subprocess.run(
+                command,
+                cwd=cwd,
+                shell=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=max(1, timeout),
+            )
         output = (completed.stdout or "") + (("\n" + completed.stderr) if completed.stderr else "")
         output = output.strip() or "(no output)"
         if completed.returncode != 0:
             raise RuntimeError(f"Command failed ({completed.returncode}): {output[:4000]}")
         return output[:4000]
+
+    def _permission_context(self) -> tuple[str, list[str]]:
+        """Permission mode and deny patterns configured for the app."""
+        config = getattr(getattr(self.state, "config_service", None), "config", None)
+        approval = getattr(config, "approval", None)
+        mode = str(getattr(approval, "mode", "") or "trusted")
+        patterns = [str(p) for p in (getattr(approval, "deny_patterns", None) or [])]
+        return mode, patterns
+
+    @staticmethod
+    def _split_command(command: str) -> list[str]:
+        """Split a command into an argument vector so no shell is needed.
+
+        Commands that rely on shell features (pipes, redirection, globs, ...)
+        are left to the shell.
+        """
+        if any(ch in command for ch in "|&;<>$`*?~\n"):
+            return []
+        try:
+            argv = shlex.split(command, posix=os.name != "nt")
+        except ValueError:
+            return []
+        return argv if argv else []
 
     def _git_status(self) -> str:
         root = self.state.workspace.root
@@ -402,8 +448,12 @@ class AutomationEngine:
                 timeout=max(10, timeout),
             )
 
-        import asyncio
-
-        result = asyncio.run(_run())
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            result = asyncio.run(_run())
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                result = pool.submit(lambda: asyncio.run(_run())).result()
         text = str(result).strip()
         return text[:4000] if text else "Agent task completed."

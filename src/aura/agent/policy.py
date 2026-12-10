@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 
 class CommandClass(Enum):
@@ -44,7 +44,8 @@ _BLOCKED_PATTERNS = [
     # System destruction
     r"rm\s+-rf\s+/",
     r"rm\s+-rf\s+~",
-    r"rm\s+-rf\s+/",
+    r"rm\s+-fr\s+/",
+    r"rm\s+-[a-z]*r[a-z]*\s+[/~]",
     r"rm\s+-rf\s+\.\.",
     r"rm\s+-rf\s+\./",
     r"del\s+/f/s/q\s+C:\\",
@@ -150,11 +151,16 @@ _READ_ONLY_PATTERNS = [
 # -- Secret patterns for redaction ---------------------------------------
 _SECRET_PATTERNS = [
     r"sk-[a-zA-Z0-9_-]{20,}",  # OpenAI-style keys
+    r"sk-ant-[a-zA-Z0-9_-]{10,}",  # Anthropic-style keys
     r"ghp_[a-zA-Z0-9]{36}",  # GitHub PAT
+    r"ghs_[a-zA-Z0-9]{36}",  # GitHub App token
     r"AKIA[0-9A-Z]{16}",  # AWS access key
+    r"AIza[0-9A-Za-z_-]{35}",  # Google API key
+    r"xoxb-[a-zA-Z0-9-]{10,}",  # Slack bot token
     r"Bearer\s+[a-zA-Z0-9\-._~+/]+",  # Bearer tokens
     r"api[_-]?key\s*[:=]\s*['\"]?[a-zA-Z0-9\-._~+/]+",
     r"password\s*[:=]\s*['\"]?[^\s'\"]+",
+    r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
 ]
 
 
@@ -203,6 +209,17 @@ def redact_secrets(text: str) -> str:
     for pattern in _SECRET_PATTERNS:
         result = re.sub(pattern, "[REDACTED]", result, flags=re.IGNORECASE)
     return result
+
+
+def redact_args(value: Any) -> Any:
+    """Recursively redact secret-looking strings inside tool arguments."""
+    if isinstance(value, dict):
+        return {key: redact_args(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact_args(item) for item in value]
+    if isinstance(value, str):
+        return redact_secrets(value)
+    return value
 
 
 class ApprovalPolicy:

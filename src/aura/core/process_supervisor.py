@@ -21,6 +21,7 @@ class ProcessSession:
     project_id: str = ""
     task_id: str = ""
     shell: str = ""
+    argv: list[str] = field(default_factory=list)
     process: subprocess.Popen | None = None
     started_at: float = 0.0
     finished_at: float | None = None
@@ -53,6 +54,7 @@ class ProcessSupervisor:
         project_id: str = "",
         task_id: str = "",
         shell: str = "",
+        argv: list[str] | None = None,
         on_output: Callable[[str, str, str], None] | None = None,
         on_finished: Callable[[ProcessSession], None] | None = None,
     ) -> ProcessSession:
@@ -69,6 +71,7 @@ class ProcessSupervisor:
             project_id=project_id,
             task_id=task_id,
             shell=shell,
+            argv=list(argv) if argv else [],
             started_at=time.time(),
         )
         with self._lock:
@@ -101,19 +104,34 @@ class ProcessSupervisor:
                 session._done.set()
             return
         try:
-            proc = subprocess.Popen(
-                _shell_command(session.command, session.shell),
-                cwd=session.cwd,
-                shell=not bool(session.shell),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                env=_merged_environment(env),
-            )
+            if session.argv:
+                proc = subprocess.Popen(
+                    list(session.argv),
+                    cwd=session.cwd,
+                    shell=False,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    env=_merged_environment(env),
+                )
+            else:
+                proc = subprocess.Popen(
+                    _shell_command(session.command, session.shell),
+                    cwd=session.cwd,
+                    shell=not bool(session.shell),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    env=_merged_environment(env),
+                )
             session.process = proc
             if session.cancelled:
                 terminate_process(proc)
