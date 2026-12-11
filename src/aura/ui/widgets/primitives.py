@@ -5,7 +5,7 @@ of repeating labels, badges and empty-state markup.
 """
 from __future__ import annotations
 
-from aura.ui.qt import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from aura.ui.qt import QFrame, QHBoxLayout, QLabel, QPushButton, Qt, QVBoxLayout, QWidget
 
 
 class SectionHeader(QWidget):
@@ -29,6 +29,7 @@ class SectionHeader(QWidget):
         self.action_button: QPushButton | None = None
         if action_text and action is not None:
             self.action_button = QPushButton(action_text)
+            self.action_button.setObjectName("compactButton")
             self.action_button.setProperty("secondary", True)
             self.action_button.clicked.connect(action)
             layout.addWidget(self.action_button)
@@ -57,7 +58,7 @@ class StatusBadge(QLabel):
 
 
 class EmptyState(QFrame):
-    """Neutral placeholder with a short explanation and optional action."""
+    """Neutral placeholder card with a short explanation and optional action."""
 
     def __init__(
         self,
@@ -69,18 +70,20 @@ class EmptyState(QFrame):
         super().__init__(parent)
         self.setObjectName("emptyStateCard")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
         self.label = QLabel(text)
         self.label.setObjectName("emptyState")
         self.label.setWordWrap(True)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.label)
         self.action_button: QPushButton | None = None
         if action_text and action is not None:
             self.action_button = QPushButton(action_text)
+            self.action_button.setObjectName("compactButton")
             self.action_button.setProperty("secondary", True)
             self.action_button.clicked.connect(action)
-            layout.addWidget(self.action_button)
+            layout.addWidget(self.action_button, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addStretch(1)
 
     def set_text(self, text: str) -> None:

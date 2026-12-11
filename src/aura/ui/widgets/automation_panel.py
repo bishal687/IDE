@@ -1,4 +1,4 @@
-﻿"""Automation workspace panel for workflows and run history."""
+"""Automation workspace panel for workflows and run history."""
 from __future__ import annotations
 
 import time
@@ -9,7 +9,9 @@ from aura.automation.models import ActionConfig, ActionType, TriggerConfig, Trig
 from aura.ui.qt import (
     QCheckBox,
     QComboBox,
+    QFont,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -25,6 +27,7 @@ from aura.ui.qt import (
     QWidget,
     Signal,
 )
+from aura.ui.widgets.primitives import SectionHeader
 
 
 class AutomationPanel(QWidget):
@@ -41,55 +44,76 @@ class AutomationPanel(QWidget):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        header = QHBoxLayout()
-        title = QLabel("AUTOMATIONS")
-        title.setObjectName("panelTitle")
-        header.addWidget(title)
+        toolbar = QWidget()
+        toolbar.setObjectName("panelToolbar")
+        header = QHBoxLayout(toolbar)
+        header.setContentsMargins(14, 8, 14, 8)
+        header.setSpacing(8)
+        header.addWidget(SectionHeader("Automations"))
         header.addStretch()
         self.status_label = QLabel("Ready")
-        self.status_label.setObjectName("mutedLabel")
+        self.status_label.setObjectName("chip")
+        self.status_label.setProperty("state", "idle")
         header.addWidget(self.status_label)
-        layout.addLayout(header)
+        layout.addWidget(toolbar)
+
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(16, 12, 16, 14)
+        body_layout.setSpacing(12)
 
         intro = QLabel("Create local workflows for checks, indexing, checkpoints, and agent tasks.")
         intro.setObjectName("mutedLabel")
         intro.setWordWrap(True)
-        layout.addWidget(intro)
+        body_layout.addWidget(intro)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        layout.addWidget(splitter, 1)
+        body_layout.addWidget(splitter, 1)
+        layout.addWidget(body, 1)
 
-        left = QWidget()
+        left = QFrame()
+        left.setObjectName("panelCard")
         left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setContentsMargins(12, 12, 12, 12)
+        left_layout.setSpacing(10)
+        left_layout.addWidget(SectionHeader("Workflows"))
         self.workflow_list = QListWidget()
         self.workflow_list.currentItemChanged.connect(self._on_select)
         left_layout.addWidget(self.workflow_list, 1)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(6)
         self.new_btn = QPushButton("New")
+        self.new_btn.setObjectName("compactButton")
+        self.new_btn.setProperty("secondary", True)
         self.new_btn.clicked.connect(self._new_workflow)
         self.delete_btn = QPushButton("Delete")
+        self.delete_btn.setObjectName("compactButton")
+        self.delete_btn.setProperty("danger", True)
         self.delete_btn.clicked.connect(self._delete_workflow)
         self.run_btn = QPushButton("Run")
+        self.run_btn.setObjectName("compactButton")
         self.run_btn.setProperty("primary", True)
         self.run_btn.clicked.connect(self._run_selected)
-        for btn in (self.new_btn, self.delete_btn):
-            btn.setProperty("secondary", True)
         buttons.addWidget(self.new_btn)
         buttons.addWidget(self.delete_btn)
+        buttons.addStretch(1)
         buttons.addWidget(self.run_btn)
         left_layout.addLayout(buttons)
         splitter.addWidget(left)
 
-        right = QWidget()
+        right = QFrame()
+        right.setObjectName("panelCard")
         right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setContentsMargins(16, 14, 16, 14)
+        right_layout.setSpacing(12)
+        right_layout.addWidget(SectionHeader("Configuration"))
 
         form = QFormLayout()
+        form.setSpacing(10)
         self.name_edit = QLineEdit()
         self.description_edit = QLineEdit()
         self.enabled_check = QCheckBox("Enabled")
@@ -126,19 +150,23 @@ class AutomationPanel(QWidget):
         save_row = QHBoxLayout()
         save_row.addStretch()
         self.save_btn = QPushButton("Save workflow")
+        self.save_btn.setProperty("primary", True)
         self.save_btn.clicked.connect(self._save_current)
         save_row.addWidget(self.save_btn)
         right_layout.addLayout(save_row)
 
-        history_label = QLabel("Recent runs")
-        history_label.setObjectName("panelTitle")
+        history_label = SectionHeader("Recent runs")
         right_layout.addWidget(history_label)
         self.history = QPlainTextEdit()
+        self.history.setObjectName("outputLog")
         self.history.setReadOnly(True)
         self.history.setMaximumBlockCount(2000)
+        font = QFont("JetBrains Mono", 9)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.history.setFont(font)
         right_layout.addWidget(self.history, 1)
         splitter.addWidget(right)
-        splitter.setSizes([260, 520])
+        splitter.setSizes([270, 530])
 
     def refresh(self) -> None:
         workflows = self.engine.list_workflows()

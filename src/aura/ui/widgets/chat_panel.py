@@ -253,12 +253,11 @@ class _TaskInput(QPlainTextEdit):
 class _MessageBubble(QFrame):
     """Full-width message row with avatar + author, like Cursor/Claude."""
 
-    # Initials shown in the avatar circle
-    _AVATARS = {
-        "user":      ("U", "#6C74FF"),   # accent purple
-        "assistant": ("K", "#3DD68C"),   # green for KALI
-        "tool":      ("⚙", "#8B8BA0"),   # grey for tools
-        "error":     ("!", "#F26B6B"),   # red for errors
+    _AVATAR_GLYPHS = {
+        "user": "U",
+        "assistant": "K",
+        "tool": "⚙",
+        "error": "!",
     }
 
     def __init__(
@@ -278,16 +277,12 @@ class _MessageBubble(QFrame):
         outer.setSpacing(12)
 
         # ── Avatar circle ──────────────────────────────────────────
-        glyph, color = self._AVATARS.get(kind, ("?", "#8B8BA0"))
+        glyph = self._AVATAR_GLYPHS.get(kind, "?")
         avatar = QLabel(glyph)
         avatar.setObjectName("msgAvatar")
+        avatar.setProperty("kind", kind)
         avatar.setFixedSize(28, 28)
         avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        avatar.setStyleSheet(
-            f"QLabel#msgAvatar {{ background:{color}22; color:{color}; "
-            f"border:1px solid {color}44; border-radius:14px; "
-            f"font-size:10pt; font-weight:600; }}"
-        )
         outer.addWidget(avatar, 0, Qt.AlignmentFlag.AlignTop)
 
         # ── Message column ─────────────────────────────────────────
@@ -600,14 +595,8 @@ class ChatPanel(QWidget):
         self._stream_buffer = ""
         self._active_assistant: _MessageBubble | None = None
 
-        self.empty_state = QLabel(
-            "Ask KALI to build, fix, or explain code.\n"
-            "Open a project and choose a model to start."
-        )
-        self.empty_state.setObjectName("emptyState")
-        self.empty_state.setWordWrap(True)
-        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.chat_layout.insertWidget(0, self.empty_state)
+        self.empty_card = self._build_empty_state_card()
+        self.chat_layout.insertWidget(0, self.empty_card)
 
         # ── Approval card ─────────────────────────────────────────────
         self.approval_card = self._build_approval_card()
@@ -678,6 +667,38 @@ class ChatPanel(QWidget):
         self.agent_btn.setText(f"{label}  ▾")
         self.kilo_model.setVisible(key == "kilo")
 
+    def _build_empty_state_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("welcomeCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(20, 22, 20, 20)
+        layout.setSpacing(10)
+
+        hero = QLabel("Ready to build with KALI")
+        hero.setObjectName("emptyHero")
+        hero.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(hero)
+
+        self.empty_state = QLabel(
+            "Ask KALI to build, fix, or explain code.\n"
+            "Open a project and choose a model to start."
+        )
+        self.empty_state.setObjectName("emptyState")
+        self.empty_state.setWordWrap(True)
+        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.empty_state)
+
+        hints = QHBoxLayout()
+        hints.setSpacing(8)
+        hints.addStretch(1)
+        for text in ("Enter  Send", "Shift+Enter  Newline", "Ctrl+K  Commands"):
+            chip = QLabel(text)
+            chip.setObjectName("shortcutChip")
+            hints.addWidget(chip)
+        hints.addStretch(1)
+        layout.addLayout(hints)
+        return card
+
     def _build_task_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("taskCard")
@@ -686,15 +707,12 @@ class ChatPanel(QWidget):
         layout.setSpacing(6)
         top = QHBoxLayout()
         top.setSpacing(8)
-        # Running indicator dot
         dot = QLabel("●")
         dot.setObjectName("taskDot")
-        dot.setStyleSheet("QLabel#taskDot { color: #6C74FF; font-size: 8pt; }")
         top.addWidget(dot)
         self.task_title = QLabel()
         self.task_title.setObjectName("taskTitleLabel")
         self.task_title.setWordWrap(True)
-        self.task_title.setStyleSheet("QLabel#taskTitleLabel { font-weight: 600; font-size: 10pt; }")
         top.addWidget(self.task_title, 1)
         self.task_state = QLabel("Running")
         self.task_state.setObjectName("chip")
@@ -715,10 +733,10 @@ class ChatPanel(QWidget):
         top = QHBoxLayout()
         top.setSpacing(8)
         check = QLabel("✓")
-        check.setStyleSheet("color: #3DD68C; font-size: 11pt; font-weight: 700;")
+        check.setObjectName("resultCheck")
         top.addWidget(check)
         self.result_title = QLabel("Task complete")
-        self.result_title.setStyleSheet("font-weight: 600; font-size: 10pt;")
+        self.result_title.setObjectName("resultTitle")
         top.addWidget(self.result_title, 1)
         layout.addLayout(top)
         self.result_detail = QLabel("")
@@ -746,7 +764,7 @@ class ChatPanel(QWidget):
         top = QHBoxLayout()
         top.setSpacing(8)
         warn = QLabel("⚠")
-        warn.setStyleSheet("color: #F5A623; font-size: 13pt;")
+        warn.setObjectName("approvalIcon")
         top.addWidget(warn)
         heading = QLabel("Approval required")
         heading.setObjectName("approvalTitle")
@@ -777,10 +795,9 @@ class ChatPanel(QWidget):
     # -- theme ---------------------------------------------------------
     def apply_theme(self, tokens: dict) -> None:
         self._tokens = tokens
-        self.status_label.setStyleSheet(f"color:{tokens['text_muted']};")
-        self.task_meta.setStyleSheet(f"color:{tokens['text_muted']};")
-        self.task_title.setStyleSheet(f"color:{tokens['text']}; font-weight:600;")
         self.approval_diff.apply_theme(tokens)
+        for view in self.findChildren(DiffView):
+            view.apply_theme(tokens)
 
     # -- task lifecycle ------------------------------------------------
     def _on_mode_changed(self, label: str) -> None:
@@ -1761,12 +1778,8 @@ class ChatPanel(QWidget):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
-        self.empty_state = QLabel(
-            "Ask KALI to build, fix, or explain code.\nOpen a project and choose a model to start a task."
-        )
-        self.empty_state.setObjectName("emptyState")
-        self.empty_state.setWordWrap(True)
-        self.chat_layout.insertWidget(0, self.empty_state)
+        self.empty_card = self._build_empty_state_card()
+        self.chat_layout.insertWidget(0, self.empty_card)
         self.transcript.clear()
         self._stream_buffer = ""
         self._active_assistant = None
@@ -1958,7 +1971,7 @@ class ChatPanel(QWidget):
         bar.setValue(bar.maximum())
 
     def _add_bubble(self, author: str, body: str, *, kind: str = "assistant") -> _MessageBubble:
-        self.empty_state.setVisible(False)
+        self.empty_card.setVisible(False)
         bubble = _MessageBubble(author, body, kind=kind, parent=self.chat_body)
         self.chat_layout.insertWidget(self.chat_layout.count() - 1, bubble)
         self.transcript.moveCursor(self.transcript.textCursor().MoveOperation.End)

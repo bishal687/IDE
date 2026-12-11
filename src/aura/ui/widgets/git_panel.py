@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from aura.integrations.git import GitAdapter, GitStatusEntry
 from aura.ui.qt import (
+    QFont,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -14,6 +15,8 @@ from aura.ui.qt import (
     QVBoxLayout,
     QWidget,
 )
+from aura.ui.theme.tokens import DARK as DEFAULT_TOKENS
+from aura.ui.widgets.primitives import SectionHeader
 
 
 class GitPanel(QWidget):
@@ -21,38 +24,50 @@ class GitPanel(QWidget):
         super().__init__(parent)
         self._cwd = ""
         self._adapter: GitAdapter | None = None
-        self._tokens = None
+        self._tokens: dict = DEFAULT_TOKENS
         self._build_ui()
+        self.apply_theme(self._tokens)
 
     def apply_theme(self, tokens: dict) -> None:
         self._tokens = tokens
-        self.status_label.setStyleSheet(f"color:{tokens['text_muted']}; font-size:8pt;")
         self.diff_view.setStyleSheet(
             f"QPlainTextEdit {{ background:{tokens['editor_bg']}; color:{tokens['text']}; "
-            f"border:1px solid {tokens['border']}; border-radius:8px; padding:6px; }}"
+            f"border:1px solid {tokens['border']}; border-radius:8px; padding:10px; }}"
         )
         self.refresh()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        header = QHBoxLayout()
+        header_bar = QWidget()
+        header_bar.setObjectName("panelToolbar")
+        header = QHBoxLayout(header_bar)
+        header.setContentsMargins(12, 8, 12, 8)
+        header.setSpacing(8)
+        header.addWidget(SectionHeader("Source Control"))
         self.status_label = QLabel("No git repository")
         self.status_label.setObjectName("mutedLabel")
         header.addWidget(self.status_label)
         header.addStretch()
         refresh_btn = QPushButton("Refresh")
+        refresh_btn.setObjectName("compactButton")
         refresh_btn.setProperty("secondary", True)
         refresh_btn.clicked.connect(self.refresh)
         header.addWidget(refresh_btn)
-        layout.addLayout(header)
+        layout.addWidget(header_bar)
+
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(12, 10, 12, 12)
+        body_layout.setSpacing(8)
 
         splitter = QSplitter(self)
         splitter.setOrientation(Qt.Orientation.Vertical)
 
         self.tree = QTreeWidget()
+        self.tree.setObjectName("flatTree")
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(1)
         self.tree.itemClicked.connect(self._show_diff)
@@ -60,11 +75,23 @@ class GitPanel(QWidget):
 
         self.diff_view = QPlainTextEdit()
         self.diff_view.setReadOnly(True)
+        font = QFont("JetBrains Mono", 9)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.diff_view.setFont(font)
         self.diff_view.setPlaceholderText("Select a changed file to view its diff.")
         splitter.addWidget(self.diff_view)
         splitter.setSizes([200, 300])
 
-        layout.addWidget(splitter, 1)
+        body_layout.addWidget(splitter, 1)
+        layout.addWidget(body, 1)
+
+    def _set_status_style(self, text: str, object_name: str, state: str = "") -> None:
+        self.status_label.setText(text)
+        self.status_label.setObjectName(object_name)
+        if state:
+            self.status_label.setProperty("state", state)
+        self.status_label.style().unpolish(self.status_label)
+        self.status_label.style().polish(self.status_label)
 
     def set_cwd(self, path: str) -> None:
         self._cwd = path
@@ -74,30 +101,23 @@ class GitPanel(QWidget):
     def refresh(self) -> None:
         self.tree.clear()
         self.diff_view.clear()
-        muted = self._tokens["text_muted"] if self._tokens else "#858585"
-        text = self._tokens["text"] if self._tokens else "#d4d4d4"
-        error = self._tokens["error"] if self._tokens else "#f44747"
         if not self._adapter or not self._adapter.is_repo():
-            self.status_label.setText("No git repository")
-            self.status_label.setStyleSheet(f"color:{muted};")
+            self._set_status_style("No git repository", "mutedLabel")
             return
         try:
             status = self._adapter.status()
         except Exception as exc:
-            self.status_label.setText(f"Git error: {exc}")
-            self.status_label.setStyleSheet(f"color:{error};")
+            self._set_status_style(f"Git error: {exc}", "chip", "fail")
             return
         branch_text = status.branch
         if status.ahead:
             branch_text += f" ↑{status.ahead}"
         if status.behind:
             branch_text += f" ↓{status.behind}"
-        self.status_label.setText(branch_text)
-        self.status_label.setStyleSheet(f"color:{text};")
+        self._set_status_style(f"⎇ {branch_text}", "branchBadge")
 
         if not status.entries:
             item = QTreeWidgetItem(["Working tree clean"])
-            item.setForeground(0, self.palette().mid())
             self.tree.addTopLevelItem(item)
             return
 

@@ -1,0 +1,13 @@
+{
+  "name": "kali-ide",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "KALI IDE - local-first autonomous AI development environment",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build",
+    "start": "node server.ts",
+    "lint": "tsc --noEmit"
+  }
+}

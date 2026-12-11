@@ -9,11 +9,13 @@ from aura.ui.qt import (
     QDoubleSpinBox,
     QFontComboBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -42,11 +44,12 @@ class SettingsWorkspace(QWidget):
         self.navigation = QListWidget()
         self.navigation.setObjectName("settingsNavigation")
         self.navigation.addItems(["General", "Editor", "Terminal", "AI & Usage", "Agent Safety"])
-        self.navigation.setFixedWidth(170)
+        self.navigation.setFixedWidth(180)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         layout.addWidget(self.navigation)
 
         content = QVBoxLayout()
+        content.setSpacing(14)
         content.addWidget(self.pages, 1)
 
         self._build_general_page()
@@ -56,6 +59,7 @@ class SettingsWorkspace(QWidget):
         self._build_agent_page()
 
         actions = QHBoxLayout()
+        actions.setSpacing(8)
         actions.addStretch()
         self.discard_button = QPushButton("Discard")
         self.discard_button.setProperty("secondary", True)
@@ -71,33 +75,52 @@ class SettingsWorkspace(QWidget):
         self.navigation.setCurrentRow(0)
 
     def _add_page(self, title: str, description: str) -> tuple[QWidget, QVBoxLayout]:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(8, 4, 8, 12)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        page = QFrame()
+        page.setObjectName("settingsPage")
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(4, 2, 10, 12)
+        outer.setSpacing(12)
+
         heading = QLabel(title)
         heading.setObjectName("settingsHeading")
-        layout.addWidget(heading)
+        outer.addWidget(heading)
         summary = QLabel(description)
         summary.setWordWrap(True)
         summary.setObjectName("mutedLabel")
-        layout.addWidget(summary)
-        self.pages.addWidget(page)
-        return page, layout
+        outer.addWidget(summary)
+
+        card = QFrame()
+        card.setObjectName("settingsCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(18, 16, 18, 16)
+        card_layout.setSpacing(12)
+        outer.addWidget(card)
+        outer.addStretch(1)
+
+        scroll.setWidget(page)
+        self.pages.addWidget(scroll)
+        return page, card_layout
 
     def _build_general_page(self) -> None:
         _, layout = self._add_page("General", "Appearance and local application preferences.")
         form = QFormLayout()
+        form.setSpacing(10)
         self.theme = QComboBox()
         self.theme.addItem("Dark", "dark")
+        self.theme.addItem("Cyber", "cyber")
         self.theme.addItem("Light", "light")
         self.theme.addItem("System", "system")
         form.addRow("Theme", self.theme)
         layout.addLayout(form)
-        layout.addStretch()
 
     def _build_editor_page(self) -> None:
         _, layout = self._add_page("Editor", "Text appearance and editing behavior.")
         form = QFormLayout()
+        form.setSpacing(10)
         self.editor_font = QFontComboBox()
         self.editor_font_size = QSpinBox()
         self.editor_font_size.setRange(8, 32)
@@ -109,11 +132,11 @@ class SettingsWorkspace(QWidget):
         form.addRow("Tab width", self.tab_width)
         form.addRow("", self.word_wrap)
         layout.addLayout(form)
-        layout.addStretch()
 
     def _build_terminal_page(self) -> None:
         _, layout = self._add_page("Terminal", "Configure the shell and terminal text.")
         form = QFormLayout()
+        form.setSpacing(10)
         self.terminal_shell = QLineEdit()
         self.terminal_shell.setPlaceholderText("Use the system default shell")
         self.terminal_font = QFontComboBox()
@@ -123,11 +146,11 @@ class SettingsWorkspace(QWidget):
         form.addRow("Font family", self.terminal_font)
         form.addRow("Font size", self.terminal_font_size)
         layout.addLayout(form)
-        layout.addStretch()
 
     def _build_ai_page(self) -> None:
         _, layout = self._add_page("AI & Usage", "Choose a model and adjust its response behavior.")
         form = QFormLayout()
+        form.setSpacing(10)
         self.model_summary = QLabel()
         self.model_summary.setWordWrap(True)
         self.configure_model_button = QPushButton("Configure model...")
@@ -150,6 +173,7 @@ class SettingsWorkspace(QWidget):
         self.session_budget.setSingleStep(0.5)
         self.budget_enabled.toggled.connect(self.session_budget.setEnabled)
         budget_row = QHBoxLayout()
+        budget_row.setSpacing(8)
         budget_row.addWidget(self.budget_enabled)
         budget_row.addWidget(self.session_budget)
         budget_row.addWidget(QLabel("USD"))
@@ -158,6 +182,7 @@ class SettingsWorkspace(QWidget):
         layout.addLayout(budget_row)
 
         roles = QFormLayout()
+        roles.setSpacing(10)
         self.role_coding = QLineEdit()
         self.role_coding.setPlaceholderText("Optional model for coding agent")
         self.role_fast = QLineEdit()
@@ -174,7 +199,6 @@ class SettingsWorkspace(QWidget):
         roles.addRow("Prompt enhancement model", self.role_prompt)
         roles.addRow("Documentation model", self.role_docs)
         layout.addLayout(roles)
-        layout.addStretch()
 
     def _build_agent_page(self) -> None:
         _, layout = self._add_page(
@@ -182,16 +206,17 @@ class SettingsWorkspace(QWidget):
             "Control how the local agent handles edits, commands, and other tool actions.",
         )
         form = QFormLayout()
+        form.setSpacing(10)
         self.permission_mode = QComboBox()
         for mode in MODES:
             self.permission_mode.addItem(MODE_LABELS[mode], mode)
         self.permission_description = QLabel()
+        self.permission_description.setObjectName("mutedLabel")
         self.permission_description.setWordWrap(True)
         self.permission_mode.currentIndexChanged.connect(self._update_permission_description)
         form.addRow("Execution mode", self.permission_mode)
         form.addRow("", self.permission_description)
         layout.addLayout(form)
-        layout.addStretch()
 
     def load_config(self, config: AppConfig) -> None:
         self._config = config.model_copy(deep=True)

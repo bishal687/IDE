@@ -1,0 +1,8 @@
+{
+  "name": "KALI IDE",
+  "description": "KALI IDE — Your AI. Your Code. Your Control. A local-first autonomous AI development environment with agent workspace, code editor, terminal, git diff review, automations, and model management.",
+  "requestFramePermissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

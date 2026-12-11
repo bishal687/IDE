@@ -66,12 +66,13 @@ class ProjectExplorer(QWidget):
         self.filter_edit = QLineEdit()
         self.filter_edit.setObjectName("searchBar")
         self.filter_edit.setPlaceholderText("⌕  Filter files…")
+        self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self._on_filter_changed)
         filter_wrapper = QWidget()
         filter_wrapper.setObjectName("explorerFilterBar")
         from aura.ui.qt import QHBoxLayout as _HBox
         fw = _HBox(filter_wrapper)
-        fw.setContentsMargins(8, 6, 8, 6)
+        fw.setContentsMargins(10, 8, 10, 8)
         fw.addWidget(self.filter_edit)
         layout.addWidget(filter_wrapper)
 
@@ -84,6 +85,7 @@ class ProjectExplorer(QWidget):
         self.proxy.setFilterKeyColumn(0)
 
         self.tree = QTreeView()
+        self.tree.setObjectName("explorerTree")
         self.tree.setModel(self.proxy)
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(14)

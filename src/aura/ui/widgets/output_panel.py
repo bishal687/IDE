@@ -24,11 +24,14 @@ class OutputPanel(QWidget):
 
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
-        self.output.setFont(QFont("JetBrains Mono", 9))
+        font = QFont("JetBrains Mono", 9)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.output.setFont(font)
         self.output.setObjectName("outputLog")
         self.tabs.addTab(self.output, "Output")
 
         self.problems = QTableWidget(0, 4)
+        self.problems.setObjectName("flatTable")
         self.problems.setHorizontalHeaderLabels(["Severity", "Message", "File", "Line"])
         self.problems.horizontalHeader().setStretchLastSection(True)
         self.problems.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)

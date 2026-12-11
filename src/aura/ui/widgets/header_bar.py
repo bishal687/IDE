@@ -57,14 +57,22 @@ class HeaderBar(QFrame):
 
     def _build_ui(self) -> None:
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(6)
+
+        self.sidebar_btn = QToolButton()
+        self.sidebar_btn.setText("◧")
+        self.sidebar_btn.setToolTip("Toggle context sidebar (Ctrl+B)")
+        self.sidebar_btn.setObjectName("headerIcon")
+        self.sidebar_btn.clicked.connect(self.sidebar_toggled.emit)
+        layout.addWidget(self.sidebar_btn)
 
         logo = QLabel("K")
         logo.setObjectName("brandMark")
         layout.addWidget(logo)
         word = QLabel(APP_NAME)
         word.setObjectName("brandWord")
+        word.setToolTip(APP_TAGLINE)
         layout.addWidget(word)
 
         layout.addSpacing(4)
@@ -80,7 +88,7 @@ class HeaderBar(QFrame):
 
         self.search_btn = _SearchField()
         self.search_btn.setObjectName("searchBar")
-        self.search_btn.setPlaceholderText("⌕  Search files, commands…  Ctrl+Shift+P")
+        self.search_btn.setPlaceholderText("⌕  Search files, commands…  (Ctrl+Shift+P)")
         self.search_btn.setMinimumWidth(240)
         self.search_btn.setMaximumWidth(480)
         self.search_btn.clicked.connect(self.palette_requested.emit)
@@ -115,13 +123,15 @@ class HeaderBar(QFrame):
 
         self.model_chip = QLabel("no model")
         self.model_chip.setObjectName("chip")
-        self.model_chip.setToolTip("Active provider and model")
+        self.model_chip.setToolTip("Active provider and model (click to configure)")
+        self.model_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.model_chip.mousePressEvent = lambda _e: self.model_requested.emit()
         layout.addWidget(self.model_chip)
 
         self.health_chip = QLabel("●")
         self.health_chip.setObjectName("healthChip")
         self.health_chip.setToolTip("Provider connection (click to re-check)")
-        self.health_chip.setFixedWidth(16)
+        self.health_chip.setFixedWidth(18)
         self.health_chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.health_chip.setCursor(Qt.CursorShape.PointingHandCursor)
         self.health_chip.mousePressEvent = lambda _e: self.provider_health_requested.emit()
@@ -129,7 +139,7 @@ class HeaderBar(QFrame):
 
         self.theme_btn = QToolButton()
         self.theme_btn.setText("◐")
-        self.theme_btn.setToolTip("Cycle theme")
+        self.theme_btn.setToolTip("Cycle theme (Dark / Cyber / Light / System)")
         self.theme_btn.setObjectName("headerIcon")
         self.theme_btn.clicked.connect(self.theme_requested.emit)
         layout.addWidget(self.theme_btn)
@@ -140,9 +150,6 @@ class HeaderBar(QFrame):
         self.settings_btn.setObjectName("headerIcon")
         self.settings_btn.clicked.connect(self.settings_requested.emit)
         layout.addWidget(self.settings_btn)
-
-        self.model_chip.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.model_chip.mousePressEvent = lambda _e: self.model_requested.emit()
 
     # -- state ---------------------------------------------------------
     def set_project(self, name: str, recents: list[str] | None = None) -> None:
@@ -184,7 +191,7 @@ class HeaderBar(QFrame):
         if mode not in self._mode_actions:
             mode = "supervised"
         self._mode_actions[mode].setChecked(True)
-        self.mode_btn.setText(f"{MODE_LABELS[mode]} Mode")
+        self.mode_btn.setText(f"{MODE_LABELS[mode]} Mode  ▾")
         self.mode_btn.setToolTip(describe(mode))
 
     def set_agent_status(self, text: str) -> None:

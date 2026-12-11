@@ -16,12 +16,13 @@ from aura.ui.qt import (
     QPushButton,
     QSplitter,
     Qt,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
     Signal,
 )
-from aura.ui.widgets.diff_view import diff_lines
+from aura.ui.theme.tokens import DARK as DEFAULT_TOKENS
+from aura.ui.widgets.diff_view import DiffView, diff_lines
+from aura.ui.widgets.primitives import SectionHeader
 
 
 class ChangesPanel(QWidget):
@@ -39,28 +40,50 @@ class ChangesPanel(QWidget):
         self.project_root = project_root
         self.tracker = AgentChangeTracker(storage)
         self._records: list[AgentChangeRecord] = []
+        self._tokens = DEFAULT_TOKENS
         self._build_ui()
+        self.apply_theme(self._tokens)
         self.refresh()
 
     def set_project_root(self, project_root: str) -> None:
         self.project_root = project_root
         self.refresh()
 
+    def apply_theme(self, tokens: dict) -> None:
+        self._tokens = tokens
+        self.diff.apply_theme(tokens)
+
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        toolbar = QHBoxLayout()
+        header_bar = QWidget()
+        header_bar.setObjectName("panelToolbar")
+        header_layout = QHBoxLayout(header_bar)
+        header_layout.setContentsMargins(12, 8, 12, 8)
+        header_layout.setSpacing(8)
+        header_layout.addWidget(SectionHeader("Agent Changes"))
         self.task_combo = QComboBox()
         self.task_combo.setMinimumWidth(180)
-        toolbar.addWidget(self.task_combo, 1)
+        self.task_combo.currentIndexChanged.connect(self._refresh_task_changes)
+        header_layout.addWidget(self.task_combo, 1)
         self.accept_all_btn = QPushButton("Accept All")
+        self.accept_all_btn.setObjectName("compactButton")
+        self.accept_all_btn.setProperty("primary", True)
         self.reject_all_btn = QPushButton("Reject All")
+        self.reject_all_btn.setObjectName("compactButton")
+        self.reject_all_btn.setProperty("danger", True)
         self.accept_all_btn.clicked.connect(self.accept_all)
         self.reject_all_btn.clicked.connect(self.reject_all)
-        toolbar.addWidget(self.accept_all_btn)
-        toolbar.addWidget(self.reject_all_btn)
-        layout.addLayout(toolbar)
+        header_layout.addWidget(self.accept_all_btn)
+        header_layout.addWidget(self.reject_all_btn)
+        layout.addWidget(header_bar)
+
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(12, 10, 12, 12)
+        body_layout.setSpacing(10)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         self.change_list = QListWidget()
@@ -70,28 +93,40 @@ class ChangesPanel(QWidget):
 
         bottom = QWidget()
         bottom_layout = QVBoxLayout(bottom)
-        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setContentsMargins(0, 8, 0, 0)
+        bottom_layout.setSpacing(8)
         self.summary = QLabel("")
+        self.summary.setObjectName("mutedLabel")
         self.summary.setWordWrap(True)
         bottom_layout.addWidget(self.summary)
-        self.diff = QTextEdit()
-        self.diff.setReadOnly(True)
+        self.diff = DiffView()
+        self.diff.setMaximumHeight(16777215)
+        self.diff.setVisible(True)
         bottom_layout.addWidget(self.diff, 1)
 
         actions = QHBoxLayout()
+        actions.setSpacing(8)
         self.open_btn = QPushButton("Open")
+        self.open_btn.setObjectName("compactButton")
+        self.open_btn.setProperty("secondary", True)
         self.accept_btn = QPushButton("Accept")
+        self.accept_btn.setObjectName("compactButton")
+        self.accept_btn.setProperty("primary", True)
         self.reject_btn = QPushButton("Reject")
+        self.reject_btn.setObjectName("compactButton")
+        self.reject_btn.setProperty("danger", True)
         self.open_btn.clicked.connect(self.open_selected)
         self.accept_btn.clicked.connect(self.accept_selected)
         self.reject_btn.clicked.connect(self.reject_selected)
         actions.addWidget(self.open_btn)
+        actions.addStretch(1)
         actions.addWidget(self.accept_btn)
         actions.addWidget(self.reject_btn)
         bottom_layout.addLayout(actions)
         splitter.addWidget(bottom)
-        splitter.setSizes([180, 300])
-        layout.addWidget(splitter, 1)
+        splitter.setSizes([180, 320])
+        body_layout.addWidget(splitter, 1)
+        layout.addWidget(body, 1)
 
     def refresh(self) -> None:
         self.task_combo.blockSignals(True)
@@ -106,7 +141,6 @@ class ChangesPanel(QWidget):
                     task.id,
                 )
         self.task_combo.blockSignals(False)
-        self.task_combo.currentIndexChanged.connect(self._refresh_task_changes)
         self._refresh_task_changes()
 
     def _refresh_task_changes(self) -> None:
@@ -157,10 +191,7 @@ class ChangesPanel(QWidget):
             f"{record.file_path} · {record.change_type} · "
             f"{additions} additions · {deletions} deletions · {record.status}"
         )
-        self.diff.clear()
-        for kind, text in diff_lines(old, new):
-            prefix = "+" if kind == "add" else "-" if kind == "del" else " "
-            self.diff.append(prefix + text)
+        self.diff.set_diff(old, new)
 
     def open_selected(self) -> None:
         record = self._selected_record()

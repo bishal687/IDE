@@ -22,6 +22,7 @@ from aura.ui.qt import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -30,6 +31,7 @@ from aura.ui.qt import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -45,7 +47,7 @@ class ModelDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Model Settings")
-        self.setMinimumWidth(560)
+        self.setMinimumSize(620, 620)
         self._config = config.model_copy(deep=True)
         self._ai: AISettings = self._config.ai
         self._project_root = Path(project_root) if project_root else None
@@ -54,10 +56,34 @@ class ModelDialog(QDialog):
         self._refresh_model_list()
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("dialogHeader")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(18, 14, 18, 14)
+        header_layout.setSpacing(2)
+        title = QLabel("Model Settings")
+        title.setObjectName("dialogTitle")
+        subtitle = QLabel("Configure AI providers, local Ollama runtime, and Kilo integration.")
+        subtitle.setObjectName("mutedLabel")
+        header_layout.addWidget(title)
+        header_layout.addWidget(subtitle)
+        outer.addWidget(header)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(12)
 
         provider_group = QGroupBox("Provider")
         provider_form = QFormLayout(provider_group)
+        provider_form.setSpacing(10)
         self.provider = QComboBox()
         self.provider.addItems([provider_label(p) for p in all_providers()])
         self.provider.currentTextChanged.connect(self._on_provider_changed)
@@ -84,24 +110,31 @@ class ModelDialog(QDialog):
 
         runtime_group = QGroupBox("Local Ollama / Kilo")
         runtime_form = QFormLayout(runtime_group)
+        runtime_form.setSpacing(10)
         self.runtime_status = QLabel("Not checked")
         self.runtime_status.setWordWrap(True)
         runtime_form.addRow("Status", self.runtime_status)
 
         runtime_buttons = QHBoxLayout()
+        runtime_buttons.setSpacing(6)
         self.refresh_runtime_btn = QPushButton("Refresh")
+        self.refresh_runtime_btn.setObjectName("compactButton")
         self.refresh_runtime_btn.setProperty("secondary", True)
         self.refresh_runtime_btn.clicked.connect(self._refresh_runtime)
         self.start_ollama_btn = QPushButton("Start Ollama")
+        self.start_ollama_btn.setObjectName("compactButton")
         self.start_ollama_btn.setProperty("secondary", True)
         self.start_ollama_btn.clicked.connect(self._start_ollama)
         self.stop_ollama_btn = QPushButton("Stop (Kali-managed)")
-        self.stop_ollama_btn.setProperty("secondary", True)
+        self.stop_ollama_btn.setObjectName("compactButton")
+        self.stop_ollama_btn.setProperty("danger", True)
         self.stop_ollama_btn.clicked.connect(self._stop_ollama)
         self.apply_kilo_btn = QPushButton("Apply to Kilo config")
+        self.apply_kilo_btn.setObjectName("compactButton")
         self.apply_kilo_btn.setProperty("secondary", True)
         self.apply_kilo_btn.clicked.connect(self._apply_kilo_config)
         self.test_kilo_btn = QPushButton("Test Kilo + Ollama")
+        self.test_kilo_btn.setObjectName("compactButton")
         self.test_kilo_btn.setProperty("secondary", True)
         self.test_kilo_btn.clicked.connect(self._test_kilo_ollama)
         for b in (
@@ -115,6 +148,7 @@ class ModelDialog(QDialog):
         runtime_form.addRow("", runtime_buttons)
 
         self.kilo_config_label = QLabel("")
+        self.kilo_config_label.setObjectName("mutedLabel")
         self.kilo_config_label.setWordWrap(True)
         runtime_form.addRow("Kilo config", self.kilo_config_label)
 
@@ -131,6 +165,7 @@ class ModelDialog(QDialog):
         runtime_form.addRow("Output tokens", self.ollama_output)
 
         self.hardware_label = QLabel("")
+        self.hardware_label.setObjectName("mutedLabel")
         self.hardware_label.setWordWrap(True)
         runtime_form.addRow("Hardware", self.hardware_label)
 
@@ -142,8 +177,10 @@ class ModelDialog(QDialog):
 
         model_group = QGroupBox("Model")
         model_layout = QVBoxLayout(model_group)
+        model_layout.setSpacing(8)
 
         preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
         self.preset_combo = QComboBox()
         self.preset_combo.addItem("Custom")
         self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
@@ -158,17 +195,30 @@ class ModelDialog(QDialog):
         self.available_list = QListWidget()
         self.available_list.setMaximumHeight(140)
         self.available_list.itemClicked.connect(self._on_available_clicked)
-        model_layout.addWidget(QLabel("Available models (click to use):"))
+        avail_label = QLabel("Available models (click to use):")
+        avail_label.setObjectName("mutedLabel")
+        model_layout.addWidget(avail_label)
         model_layout.addWidget(self.available_list)
 
         layout.addWidget(model_group)
 
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+
+        footer = QWidget()
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(18, 10, 18, 14)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok_btn.setProperty("primary", True)
+        cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel_btn.setProperty("secondary", True)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        footer_layout.addWidget(buttons)
+        outer.addWidget(footer)
 
     def _load(self) -> None:
         ai = self._ai

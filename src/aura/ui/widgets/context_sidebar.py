@@ -57,14 +57,17 @@ class ContextSidebar(QWidget):
         self.icon_badge = QLabel("◈")
         self.icon_badge.setObjectName("contextIconBadge")
         title_row.addWidget(self.icon_badge)
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(1)
         self.header = SectionHeader("Agent")
-        title_row.addWidget(self.header, 1)
-        layout.addLayout(title_row)
-
+        title_col.addWidget(self.header)
         self.subtitle = QLabel("")
         self.subtitle.setObjectName("contextSubtitle")
         self.subtitle.setWordWrap(True)
-        layout.addWidget(self.subtitle)
+        title_col.addWidget(self.subtitle)
+        title_row.addLayout(title_col, 1)
+        layout.addLayout(title_row)
 
         # Thin separator line
         sep = QFrame()
@@ -79,7 +82,7 @@ class ContextSidebar(QWidget):
         self.body_widget.setObjectName("contextBody")
         self.body_widget.setAutoFillBackground(True)
         self.body = QVBoxLayout(self.body_widget)
-        self.body.setContentsMargins(0, 0, 2, 0)
+        self.body.setContentsMargins(0, 2, 2, 0)
         self.body.setSpacing(8)
         self.body.addStretch(1)
         scroll.setWidget(self.body_widget)
@@ -119,12 +122,12 @@ class ContextSidebar(QWidget):
             btn_row.setSpacing(6)
             for i, (label, action_id) in enumerate(actions[:2]):
                 button = QPushButton(label)
+                button.setObjectName("compactButton")
                 button.setProperty("primary" if i == 0 else "secondary", True)
                 button.clicked.connect(
                     lambda _checked=False, aid=action_id: self.action_requested.emit(aid)
                 )
-                btn_row.addWidget(button)
-            btn_row.addStretch(1)
+                btn_row.addWidget(button, 1)
             btn_wrapper = QWidget()
             btn_wrapper.setLayout(btn_row)
             self.body.insertWidget(self.body.count() - 1, btn_wrapper)
@@ -132,6 +135,7 @@ class ContextSidebar(QWidget):
             # Remaining actions as secondary buttons
             for label, action_id in actions[2:]:
                 button = QPushButton(label)
+                button.setObjectName("compactButton")
                 button.setProperty("secondary", True)
                 button.clicked.connect(
                     lambda _checked=False, aid=action_id: self.action_requested.emit(aid)
@@ -143,7 +147,7 @@ class ContextSidebar(QWidget):
             card = QFrame()
             card.setObjectName("contextCard")
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(12, 10, 12, 10)
+            card_layout.setContentsMargins(12, 8, 12, 8)
             card_layout.setSpacing(0)
             for i, (label, value) in enumerate(rows):
                 card_layout.addWidget(self._row(label, value))
@@ -155,8 +159,12 @@ class ContextSidebar(QWidget):
             self.body.insertWidget(self.body.count() - 1, card)
 
         # File list
-        for path in files or []:
-            self.body.insertWidget(self.body.count() - 1, self._file_button(path))
+        if files:
+            files_header = QLabel(f"OPEN FILES ({len(files)})")
+            files_header.setObjectName("contextKey")
+            self.body.insertWidget(self.body.count() - 1, files_header)
+            for path in files:
+                self.body.insertWidget(self.body.count() - 1, self._file_button(path))
 
     def _clear_body(self) -> None:
         while self.body.count() > 1:
@@ -186,7 +194,7 @@ class ContextSidebar(QWidget):
     def _file_button(self, path: str) -> QPushButton:
         from pathlib import Path
 
-        button = QPushButton(Path(path).name)
+        button = QPushButton(f"  {Path(path).name}")
         button.setProperty("secondary", True)
         button.setToolTip(path)
         button.setObjectName("contextFile")

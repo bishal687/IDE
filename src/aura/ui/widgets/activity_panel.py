@@ -18,7 +18,7 @@ from aura.ui.qt import (
     QVBoxLayout,
     QWidget,
 )
-from aura.ui.widgets.primitives import SectionHeader
+from aura.ui.widgets.primitives import EmptyState, SectionHeader
 
 _STATE_GLYPH = {"run": "◐", "done": "✔", "fail": "✖", "wait": "○", "info": "•"}
 
@@ -37,8 +37,9 @@ class ActivityPanel(QWidget):
         layout.setSpacing(0)
 
         # ── Top bar ───────────────────────────────────────────────────
-        from aura.ui.qt import QHBoxLayout
-        top = QHBoxLayout()
+        toolbar = QWidget()
+        toolbar.setObjectName("panelToolbar")
+        top = QHBoxLayout(toolbar)
         top.setContentsMargins(12, 8, 12, 8)
         top.setSpacing(8)
         top.addWidget(SectionHeader("Execution Timeline"))
@@ -47,16 +48,18 @@ class ActivityPanel(QWidget):
         clear_btn.setProperty("secondary", True)
         clear_btn.clicked.connect(self.clear)
         top.addWidget(clear_btn)
-        layout.addLayout(top)
+        layout.addWidget(toolbar)
 
         # ── Empty state ───────────────────────────────────────────────
-        self.empty = QLabel(
-            "No activity yet.\nStart a task in the agent workspace."
+        self.empty_container = QWidget()
+        empty_layout = QVBoxLayout(self.empty_container)
+        empty_layout.setContentsMargins(14, 16, 14, 16)
+        self.empty = EmptyState(
+            "No activity yet.\nStart a task in the agent workspace to see live tool and status events."
         )
-        self.empty.setObjectName("emptyState")
-        self.empty.setWordWrap(True)
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.empty)
+        empty_layout.addWidget(self.empty)
+        empty_layout.addStretch(1)
+        layout.addWidget(self.empty_container, 1)
 
         # ── Scroll area ───────────────────────────────────────────────
         self.scroll = QScrollArea()
@@ -64,8 +67,8 @@ class ActivityPanel(QWidget):
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.container = QWidget()
         self.rows = QVBoxLayout(self.container)
-        self.rows.setContentsMargins(8, 4, 8, 8)
-        self.rows.setSpacing(4)
+        self.rows.setContentsMargins(10, 10, 10, 10)
+        self.rows.setSpacing(6)
         self.rows.addStretch(1)
         self.scroll.setWidget(self.container)
         layout.addWidget(self.scroll, 1)
@@ -78,7 +81,7 @@ class ActivityPanel(QWidget):
         self.add(title, "Task submitted", "run")
 
     def add(self, title: str, detail: str = "", state: str = "run") -> None:
-        self.empty.setVisible(False)
+        self.empty_container.setVisible(False)
         self.scroll.setVisible(True)
         elapsed = ""
         if self._started_at is not None:
@@ -93,14 +96,18 @@ class ActivityPanel(QWidget):
         if not self._rows:
             return
         row, _ = self._rows[-1]
+        row.setProperty("state", state)
+        row.style().unpolish(row)
+        row.style().polish(row)
         label = row.findChild(QLabel, "activityDetail")
         if label is not None and detail:
             label.setText(detail)
+            label.setVisible(True)
         glyph = row.findChild(QLabel, "activityGlyph")
         if glyph is not None:
             glyph.setText(_STATE_GLYPH.get(state, "•"))
             if self._tokens:
-                glyph.setStyleSheet(f"color:{self._color_for(state)};")
+                glyph.setStyleSheet(f"color:{self._color_for(state)}; font-size:10pt;")
         self._rows[-1] = (row, state)
 
     def clear(self) -> None:
@@ -111,7 +118,7 @@ class ActivityPanel(QWidget):
                 widget.deleteLater()
         self._rows.clear()
         self._started_at = None
-        self.empty.setVisible(True)
+        self.empty_container.setVisible(True)
         self.scroll.setVisible(False)
 
     # -- rendering -----------------------------------------------------
@@ -120,16 +127,16 @@ class ActivityPanel(QWidget):
         row.setObjectName("activityRow")
         row.setProperty("state", state)
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(11, 9, 11, 9)
         layout.setSpacing(10)
 
         glyph = QLabel(_STATE_GLYPH.get(state, "•"))
         glyph.setObjectName("activityGlyph")
-        glyph.setFixedWidth(16)
+        glyph.setFixedWidth(18)
         glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if self._tokens:
             glyph.setStyleSheet(f"color:{self._color_for(state)}; font-size:10pt;")
-        layout.addWidget(glyph)
+        layout.addWidget(glyph, 0, Qt.AlignmentFlag.AlignTop)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
@@ -147,21 +154,23 @@ class ActivityPanel(QWidget):
         if elapsed:
             stamp = QLabel(elapsed)
             stamp.setObjectName("activityTime")
-            layout.addWidget(stamp)
+            layout.addWidget(stamp, 0, Qt.AlignmentFlag.AlignTop)
         return row
 
     def _color_for(self, state: str) -> str:
         if state == "done":
-            return self._tokens.get("success", "#4eba7a")
+            return self._tokens.get("success", "#27C978")
         if state == "fail":
-            return self._tokens.get("error", "#e06c6c")
+            return self._tokens.get("error", "#F06464")
+        if state == "wait":
+            return self._tokens.get("warning", "#F4B544")
         if state == "run":
-            return self._tokens.get("accent", "#4c8dff")
-        return self._tokens.get("text_muted", "#8b939b")
+            return self._tokens.get("accent", "#3478F6")
+        return self._tokens.get("text_muted", "#A3ADBD")
 
     def apply_theme(self, tokens: dict) -> None:
         self._tokens = tokens
         for row, state in self._rows:
             glyph = row.findChild(QLabel, "activityGlyph")
             if glyph is not None:
-                glyph.setStyleSheet(f"color:{self._color_for(state)};")
+                glyph.setStyleSheet(f"color:{self._color_for(state)}; font-size:10pt;")

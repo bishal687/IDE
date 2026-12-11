@@ -42,7 +42,9 @@ class DiffView(QTextEdit):
         self.setObjectName("diffView")
         self.setReadOnly(True)
         self.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
-        self.setFont(QFont("Consolas", 9))
+        font = QFont("JetBrains Mono", 9)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.setFont(font)
         self.setMaximumHeight(190)
         self.setVisible(False)
         self._tokens: dict = {}
@@ -51,7 +53,7 @@ class DiffView(QTextEdit):
         self._tokens = tokens
         self.setStyleSheet(
             f"QTextEdit {{ background:{tokens['editor_bg']}; color:{tokens['text']}; "
-            f"border:1px solid {tokens['border']}; border-radius:10px; padding:8px; }}"
+            f"border:1px solid {tokens['border']}; border-radius:8px; padding:10px; }}"
         )
         if getattr(self, "_last", None) is not None:
             self._paint(self._last)

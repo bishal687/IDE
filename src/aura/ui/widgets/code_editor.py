@@ -51,7 +51,7 @@ class CodeEditorWidget(QPlainTextEdit):
         self._current_line_bg = QColor(DEFAULT_TOKENS["current_line"])
         self.apply_theme(DEFAULT_TOKENS)
 
-        font = QFont("Consolas", 11)
+        font = QFont("JetBrains Mono", 11)
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.setFont(font)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -210,13 +210,6 @@ class CodeEditor(QWidget):
     def apply_theme(self, tokens: dict) -> None:
         self._tokens = tokens
         self.editor.apply_theme(tokens)
-        self.find_bar.setStyleSheet(
-            f"#find_bar {{ background:{tokens['surface']}; "
-            f"border-bottom:1px solid {tokens['border']}; }}"
-            f"#find_bar QLineEdit {{ border:1px solid {tokens['border']}; "
-            f"background:{tokens['bg']}; padding:3px; }}"
-        )
-        self.match_label.setStyleSheet(f"color:{tokens['text_muted']};")
         if self._highlighter is not None:
             self._highlighter.set_colors(tokens["syntax"])
 
@@ -242,38 +235,43 @@ class CodeEditor(QWidget):
         bar = QWidget()
         bar.setObjectName("find_bar")
         row = QHBoxLayout(bar)
-        row.setContentsMargins(6, 3, 6, 3)
-        row.setSpacing(4)
+        row.setContentsMargins(10, 6, 10, 6)
+        row.setSpacing(6)
 
         self.find_edit = QLineEdit()
-        self.find_edit.setPlaceholderText("Find")
+        self.find_edit.setPlaceholderText("Find in file…")
         self.find_edit.setMaximumWidth(260)
         self.find_edit.returnPressed.connect(self.find_next)
         self.find_edit.textChanged.connect(self._refresh_match_count)
 
         self.replace_edit = QLineEdit()
-        self.replace_edit.setPlaceholderText("Replace")
+        self.replace_edit.setPlaceholderText("Replace with…")
         self.replace_edit.setMaximumWidth(260)
         self.replace_edit.returnPressed.connect(self.replace_current)
 
         self.match_label = QLabel("")
-        self.match_label.setStyleSheet("color:#858585;")
+        self.match_label.setObjectName("mutedLabel")
 
         prev_btn = QPushButton("↑")
+        prev_btn.setObjectName("compactButton")
         prev_btn.setProperty("secondary", True)
         prev_btn.setFixedWidth(28)
         prev_btn.clicked.connect(self.find_prev)
         next_btn = QPushButton("↓")
+        next_btn.setObjectName("compactButton")
         next_btn.setProperty("secondary", True)
         next_btn.setFixedWidth(28)
         next_btn.clicked.connect(self.find_next)
         replace_btn = QPushButton("Replace")
+        replace_btn.setObjectName("compactButton")
         replace_btn.setProperty("secondary", True)
         replace_btn.clicked.connect(self.replace_current)
         replace_all_btn = QPushButton("All")
+        replace_all_btn.setObjectName("compactButton")
         replace_all_btn.setProperty("secondary", True)
         replace_all_btn.clicked.connect(self.replace_all)
         close_btn = QPushButton("✕")
+        close_btn.setObjectName("compactButton")
         close_btn.setProperty("secondary", True)
         close_btn.setFixedWidth(28)
         close_btn.clicked.connect(lambda: self.find_bar.setVisible(False))

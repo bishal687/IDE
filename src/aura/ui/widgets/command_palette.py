@@ -9,7 +9,9 @@ from pathlib import Path
 
 from aura.ui.qt import (
     QDialog,
+    QFrame,
     QKeySequence,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -40,25 +42,39 @@ class CommandPalette(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Command Palette")
-        self.setMinimumWidth(500)
+        self.setMinimumSize(560, 420)
         self._commands: list[tuple[str, str, callable]] = []  # (id, label, callback)
         self._build_ui()
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setSpacing(0)
+
+        container = QFrame()
+        container.setObjectName("paletteContainer")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(10)
+
+        title = QLabel("Command Palette")
+        title.setObjectName("panelTitle")
+        layout.addWidget(title)
+
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Type a command or file action…")
+        self.input.setObjectName("paletteInput")
+        self.input.setPlaceholderText("Type a command or action…")
         self.input.textChanged.connect(self._filter)
         self.input.returnPressed.connect(self._activate_current)
         layout.addWidget(self.input)
 
         self.list = QListWidget()
+        self.list.setObjectName("paletteList")
         self.list.setAlternatingRowColors(False)
         self.list.itemActivated.connect(self._on_item_activated)
-        layout.addWidget(self.list)
+        layout.addWidget(self.list, 1)
 
+        outer.addWidget(container)
         self._close_shortcut = QShortcut(QKeySequence("Esc"), self)
         self._close_shortcut.activated.connect(self.reject)
 
@@ -108,24 +124,41 @@ class QuickOpenDialog(QDialog):
     def __init__(self, root: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Quick Open")
-        self.setMinimumWidth(500)
+        self.setMinimumSize(560, 420)
         self._root = root
         self._files: list[str] = []
         self._build_ui()
         self._index_files()
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setSpacing(0)
+
+        container = QFrame()
+        container.setObjectName("paletteContainer")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+
+        title = QLabel("Quick Open")
+        title.setObjectName("panelTitle")
+        layout.addWidget(title)
+
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Type a file name...")
+        self.input.setObjectName("paletteInput")
+        self.input.setPlaceholderText("Type a file name to open…")
         self.input.textChanged.connect(self._filter)
         self.input.returnPressed.connect(self._activate_current)
         layout.addWidget(self.input)
 
         self.list = QListWidget()
+        self.list.setObjectName("paletteList")
+        self.list.setAlternatingRowColors(False)
         self.list.itemActivated.connect(self._on_item_activated)
-        layout.addWidget(self.list)
+        layout.addWidget(self.list, 1)
 
+        outer.addWidget(container)
         self._close_shortcut = QShortcut(QKeySequence("Esc"), self)
         self._close_shortcut.activated.connect(self.reject)
 

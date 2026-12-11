@@ -7,6 +7,7 @@ from aura.storage.db import SessionRecord, Storage
 from aura.ui.qt import (
     QAbstractItemView,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -44,39 +45,66 @@ class HistoryDialog(QDialog):
         self._records: list[SessionRecord] = []
         self.chosen_id = ""
         self.setWindowTitle("Session History")
-        self.resize(720, 420)
+        self.resize(740, 460)
         self._build_ui()
         self._reload()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        banner = QFrame()
+        banner.setObjectName("dialogHeader")
+        banner_layout = QVBoxLayout(banner)
+        banner_layout.setContentsMargins(18, 14, 18, 14)
+        banner_layout.setSpacing(2)
+        title = QLabel("Session History")
+        title.setObjectName("dialogTitle")
+        subtitle = QLabel("Resume or manage saved conversations for the active workspace.")
+        subtitle.setObjectName("mutedLabel")
+        banner_layout.addWidget(title)
+        banner_layout.addWidget(subtitle)
+        layout.addWidget(banner)
+
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(18, 14, 18, 16)
+        body_layout.setSpacing(10)
+
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText("Filter by task text or mode...")
+        self.filter.setObjectName("searchBar")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.setPlaceholderText("⌕  Filter by task text or mode…")
         self.filter.textChanged.connect(self._fill)
-        layout.addWidget(self.filter)
+        body_layout.addWidget(self.filter)
 
         self.table = QTableWidget(0, 4)
+        self.table.setObjectName("flatTable")
         self.table.setHorizontalHeaderLabels(["Task", "Mode", "Messages", "Updated"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in (1, 2, 3):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.table.cellDoubleClicked.connect(lambda _r, _c: self._open())
-        layout.addWidget(self.table, 1)
+        body_layout.addWidget(self.table, 1)
 
         self.note = QLabel("")
         self.note.setObjectName("contextNote")
-        layout.addWidget(self.note)
+        body_layout.addWidget(self.note)
 
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.open_btn = QPushButton("Open session")
+        self.open_btn.setProperty("primary", True)
         self.open_btn.clicked.connect(self._open)
         self.delete_btn = QPushButton("Delete")
-        self.delete_btn.setProperty("secondary", True)
+        self.delete_btn.setProperty("danger", True)
         self.delete_btn.clicked.connect(self._delete)
         close_btn = QPushButton("Close")
         close_btn.setProperty("secondary", True)
@@ -85,7 +113,8 @@ class HistoryDialog(QDialog):
         row.addWidget(self.delete_btn)
         row.addStretch()
         row.addWidget(close_btn)
-        layout.addLayout(row)
+        body_layout.addLayout(row)
+        layout.addWidget(body, 1)
 
     def _reload(self) -> None:
         if not self._root:

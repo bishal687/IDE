@@ -16,8 +16,9 @@ class EditorTabs(QTabWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("editorTabs")
         self._tokens = DEFAULT_TOKENS
-        self._editor_preferences = ("Consolas", 11, 4, False)
+        self._editor_preferences = ("JetBrains Mono", 11, 4, False)
         self.setTabsClosable(True)
         self.setMovable(True)
         self.setDocumentMode(True)

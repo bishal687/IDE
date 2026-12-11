@@ -150,6 +150,7 @@ class MainWindow(QMainWindow):
         self._build_docks()
         self._build_menu()
         self._connect_events()
+        self._apply_window_icon()
         self._apply_theme()
         self._apply_settings()
         self._select_workspace("agent")
@@ -160,6 +161,16 @@ class MainWindow(QMainWindow):
         # Probe provider health after the window is shown so the health chip
         # reflects the real connection state from the start.
         QTimer.singleShot(500, self._check_provider_health)
+
+    def _apply_window_icon(self) -> None:
+        icon_path = Path(__file__).resolve().parent / "assets" / "kali.svg"
+        if icon_path.exists():
+            try:
+                from aura.ui.qt import QIcon
+
+                self.setWindowIcon(QIcon(str(icon_path)))
+            except Exception:
+                pass
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
         super().showEvent(event)
@@ -1096,16 +1107,20 @@ class MainWindow(QMainWindow):
         self.header.set_theme(theme)
 
     def _apply_theme(self) -> None:
-        name = resolve_theme(self.state.config_service.config.theme)
+        raw_theme = self.state.config_service.config.theme
+        name = resolve_theme(raw_theme)
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(build_qss(name))
         tokens = tokens_for(name)
+        self.header.set_theme(raw_theme)
         self.editor_tabs.set_theme(tokens)
         self.terminal.apply_theme(tokens)
         self.chat_panel.apply_theme(tokens)
         self.git_panel.apply_theme(tokens)
         self.activity_panel.apply_theme(tokens)
+        if hasattr(self.changes_panel, "apply_theme"):
+            self.changes_panel.apply_theme(tokens)
 
     def _toggle_find(self) -> None:
         editor = self.editor_tabs.current_editor()

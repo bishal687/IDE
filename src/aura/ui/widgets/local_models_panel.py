@@ -22,6 +22,8 @@ from aura.integrations.ollama_runtime import OllamaRuntimeManager
 from aura.ui.qt import (
     QAbstractItemView,
     QComboBox,
+    QFont,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -32,12 +34,14 @@ from aura.ui.qt import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     Qt,
     QVBoxLayout,
     QWidget,
     Signal,
     Slot,
 )
+from aura.ui.widgets.primitives import SectionHeader
 
 
 class _WorkerSignals(QWidget):
@@ -71,9 +75,26 @@ class LocalModelsPanel(QWidget):
     def _build_ui(self) -> None:
         self._pull_progress.connect(self._on_pull_progress)
         self._pull_done.connect(self._on_pull_done)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        toolbar = QWidget()
+        toolbar.setObjectName("panelToolbar")
+        tb = QHBoxLayout(toolbar)
+        tb.setContentsMargins(14, 8, 14, 8)
+        tb.setSpacing(8)
+        tb.addWidget(SectionHeader("Local Models"))
+        tb.addStretch(1)
+        outer_layout.addWidget(toolbar)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(12)
 
         intro = QLabel(
             "Manage local Ollama runtime and models. "
@@ -85,6 +106,7 @@ class LocalModelsPanel(QWidget):
 
         status_group = QGroupBox("Ollama runtime")
         status_layout = QVBoxLayout(status_group)
+        status_layout.setSpacing(6)
         self.status_label = QLabel("Not checked")
         self.status_label.setWordWrap(True)
         status_layout.addWidget(self.status_label)
@@ -105,6 +127,7 @@ class LocalModelsPanel(QWidget):
         status_layout.addWidget(self.kilo_config_label)
 
         row = QHBoxLayout()
+        row.setSpacing(6)
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self.refresh)
         self.start_btn = QPushButton("Start Ollama")
@@ -125,7 +148,8 @@ class LocalModelsPanel(QWidget):
             self.adopt_btn,
             self.clear_state_btn,
         ):
-            b.setProperty("secondary", True)
+            b.setObjectName("compactButton")
+            b.setProperty("danger" if b is self.stop_btn else "secondary", True)
             row.addWidget(b)
         row.addStretch()
         status_layout.addLayout(row)
@@ -133,10 +157,13 @@ class LocalModelsPanel(QWidget):
 
         models_group = QGroupBox("Installed models")
         models_layout = QVBoxLayout(models_group)
+        models_layout.setSpacing(8)
         self.models_list = QListWidget()
+        self.models_list.setMinimumHeight(130)
         self.models_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         models_layout.addWidget(self.models_list)
         mrow = QHBoxLayout()
+        mrow.setSpacing(6)
         self.use_btn = QPushButton("Use in KALI")
         self.use_btn.clicked.connect(self._emit_selected)
         self.kilo_btn = QPushButton("Apply to Kilo config")
@@ -163,12 +190,19 @@ class LocalModelsPanel(QWidget):
             self.unload_btn,
             self.delete_btn,
         ):
-            b.setProperty("secondary", True)
+            b.setObjectName("compactButton")
+            if b is self.use_btn:
+                b.setProperty("primary", True)
+            elif b is self.delete_btn:
+                b.setProperty("danger", True)
+            else:
+                b.setProperty("secondary", True)
             mrow.addWidget(b)
         mrow.addStretch()
         models_layout.addLayout(mrow)
 
         role_row = QHBoxLayout()
+        role_row.setSpacing(8)
         self.role_combo = QComboBox()
         self.role_combo.addItem("Coding agent", "coding_agent")
         self.role_combo.addItem("Fast assistant", "fast_assistant")
@@ -176,6 +210,7 @@ class LocalModelsPanel(QWidget):
         self.role_combo.addItem("Prompt enhancement", "prompt_enhancement")
         self.role_combo.addItem("Documentation", "documentation")
         self.assign_role_btn = QPushButton("Assign selected to role")
+        self.assign_role_btn.setObjectName("compactButton")
         self.assign_role_btn.setProperty("secondary", True)
         self.assign_role_btn.clicked.connect(self._assign_role_clicked)
         role_row.addWidget(QLabel("Role"))
@@ -185,6 +220,7 @@ class LocalModelsPanel(QWidget):
         models_layout.addLayout(role_row)
 
         cfg_row = QHBoxLayout()
+        cfg_row.setSpacing(8)
         self.kilo_target_combo = QComboBox()
         self.kilo_target_combo.addItem("Global Kilo config", "global")
         self.kilo_target_combo.addItem("Project Kilo config", "project")
@@ -196,19 +232,26 @@ class LocalModelsPanel(QWidget):
 
         pull_group = QGroupBox("Download model (explicit)")
         pull_layout = QVBoxLayout(pull_group)
-        pull_layout.addWidget(QLabel("Model name (e.g. qwen2.5-coder:7b). Large models require confirmation."))
+        pull_layout.setSpacing(8)
+        pull_note = QLabel("Model name (e.g. qwen2.5-coder:7b). Large models require confirmation.")
+        pull_note.setObjectName("mutedLabel")
+        pull_layout.addWidget(pull_note)
         self.pull_name = QLineEdit()
         self.pull_name.setPlaceholderText("model:tag")
         pull_layout.addWidget(self.pull_name)
         prow = QHBoxLayout()
+        prow.setSpacing(6)
         self.pull_btn = QPushButton("Download")
+        self.pull_btn.setObjectName("compactButton")
+        self.pull_btn.setProperty("primary", True)
         self.pull_btn.clicked.connect(self.pull_model)
         self.cancel_pull_btn = QPushButton("Cancel download")
+        self.cancel_pull_btn.setObjectName("compactButton")
+        self.cancel_pull_btn.setProperty("danger", True)
         self.cancel_pull_btn.clicked.connect(self.cancel_pull)
         self.cancel_pull_btn.setEnabled(False)
-        for b in (self.pull_btn, self.cancel_pull_btn):
-            b.setProperty("secondary", True)
-            prow.addWidget(b)
+        prow.addWidget(self.pull_btn)
+        prow.addWidget(self.cancel_pull_btn)
         prow.addStretch()
         pull_layout.addLayout(prow)
         self.pull_progress = QProgressBar()
@@ -216,6 +259,7 @@ class LocalModelsPanel(QWidget):
         self.pull_progress.setValue(0)
         pull_layout.addWidget(self.pull_progress)
         self.pull_status = QLabel("No download running.")
+        self.pull_status.setObjectName("mutedLabel")
         self.pull_status.setWordWrap(True)
         pull_layout.addWidget(self.pull_status)
         layout.addWidget(pull_group)
@@ -223,15 +267,24 @@ class LocalModelsPanel(QWidget):
         rec_group = QGroupBox("Hardware fit recommendations")
         rec_layout = QVBoxLayout(rec_group)
         self.rec_list = QListWidget()
+        self.rec_list.setMinimumHeight(110)
         self.rec_list.itemClicked.connect(self._recommendation_clicked)
         rec_layout.addWidget(self.rec_list)
         layout.addWidget(rec_group)
 
         self.log = QPlainTextEdit()
+        self.log.setObjectName("outputLog")
         self.log.setReadOnly(True)
+        self.log.setMinimumHeight(120)
         self.log.setMaximumBlockCount(2000)
+        font = QFont("JetBrains Mono", 9)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.log.setFont(font)
         self.log.setPlaceholderText("Runtime/model activity...")
-        layout.addWidget(self.log, 1)
+        layout.addWidget(self.log)
+
+        scroll.setWidget(body)
+        outer_layout.addWidget(scroll, 1)
 
     def log_line(self, text: str) -> None:
         self.log.appendPlainText(text)

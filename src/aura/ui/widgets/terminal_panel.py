@@ -20,6 +20,8 @@ from aura.ui.qt import (
     QWidget,
     Signal,
 )
+from aura.ui.theme.tokens import DARK as DEFAULT_TOKENS
+from aura.ui.widgets.primitives import SectionHeader
 
 
 class _TerminalSessionWidget(QWidget):
@@ -34,7 +36,7 @@ class _TerminalSessionWidget(QWidget):
     ) -> None:
         super().__init__(parent)
         self._cwd = cwd or os.getcwd()
-        self._tokens = None
+        self._tokens: dict = DEFAULT_TOKENS
         self._shell = shell
         self._supervisor = supervisor or ProcessSupervisor()
         self._on_output = on_output
@@ -43,9 +45,13 @@ class _TerminalSessionWidget(QWidget):
         self._commands: list[str] = []
         self._build_ui()
 
+    def _token(self, key: str, fallback: str) -> str:
+        return str((self._tokens or DEFAULT_TOKENS).get(key, fallback))
+
     def set_preferences(self, shell: str, font_family: str, font_size: int) -> None:
         self._shell = shell.strip()
         font = QFont(font_family, font_size)
+        font.setStyleHint(QFont.StyleHint.Monospace)
         self.output.setFont(font)
         self.input.setFont(font)
 
@@ -63,14 +69,15 @@ class _TerminalSessionWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # ── Toolbar ──────────────────────────────────────────────────
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(10, 6, 10, 6)
-        toolbar.setSpacing(6)
-        title = QLabel("Terminal")
-        title.setObjectName("panelTitle")
-        toolbar.addWidget(title)
-        toolbar.addStretch()
+        # ── Session bar ───────────────────────────────────────────────
+        session_bar = QWidget()
+        session_bar.setObjectName("terminalSessionBar")
+        toolbar = QHBoxLayout(session_bar)
+        toolbar.setContentsMargins(12, 6, 12, 6)
+        toolbar.setSpacing(8)
+        self.cwd_label = QLabel(self._cwd)
+        self.cwd_label.setObjectName("contextSubtitle")
+        toolbar.addWidget(self.cwd_label, 1)
         clear_btn = QPushButton("Clear")
         clear_btn.setObjectName("compactButton")
         clear_btn.setProperty("secondary", True)
@@ -78,49 +85,57 @@ class _TerminalSessionWidget(QWidget):
         toolbar.addWidget(clear_btn)
         kill_btn = QPushButton("Stop")
         kill_btn.setObjectName("compactButton")
-        kill_btn.setProperty("secondary", True)
+        kill_btn.setProperty("danger", True)
         kill_btn.clicked.connect(self.kill_process)
         toolbar.addWidget(kill_btn)
-        layout.addLayout(toolbar)
+        layout.addWidget(session_bar)
 
         # ── Output area ───────────────────────────────────────────────
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
-        self.output.setFont(QFont("JetBrains Mono", 10))
+        font = QFont("JetBrains Mono", 10)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.output.setFont(font)
         self.output.setObjectName("terminalOutput")
         layout.addWidget(self.output, 1)
 
         # ── Input row ─────────────────────────────────────────────────
-        input_wrapper = QHBoxLayout()
-        input_wrapper.setContentsMargins(10, 4, 10, 8)
-        input_wrapper.setSpacing(6)
+        input_row = QWidget()
+        input_row.setObjectName("terminalInputRow")
+        input_wrapper = QHBoxLayout(input_row)
+        input_wrapper.setContentsMargins(12, 6, 12, 8)
+        input_wrapper.setSpacing(8)
         self.prompt_label = QLabel("❯")
         self.prompt_label.setObjectName("terminalPrompt")
         input_wrapper.addWidget(self.prompt_label)
         self.input = QLineEdit()
         self.input.setPlaceholderText("Enter command…")
         self.input.returnPressed.connect(self._run_command)
-        self.input.setFont(QFont("JetBrains Mono", 10))
+        self.input.setFont(font)
         self.input.setObjectName("terminalInput")
         input_wrapper.addWidget(self.input, 1)
-        layout.addLayout(input_wrapper)
+        layout.addWidget(input_row)
 
     def set_cwd(self, path: str) -> None:
         self._cwd = path
-        self._append(f"[cwd] {path}\n", "#858585")
+        self.cwd_label.setText(path)
+        self._append(f"[cwd] {path}\n", self._token("text_faint", "#687487"))
 
     def _run_command(self) -> None:
         cmd = self.input.text().strip()
         if not cmd:
             return
         self.input.clear()
-        self._append(f"> {cmd}\n", "#569cd6")
+        self._append(f"> {cmd}\n", self._token("accent_soft", "#5798FF"))
         if cmd.lower().startswith("cd "):
             self._handle_cd(cmd[3:].strip())
             return
         active = self._supervisor.get(self._session_id)
         if active is not None and active.finished_at is None:
-            self._append("A process is already running. Stop it before running another.\n", "#f44747")
+            self._append(
+                "A process is already running. Stop it before running another.\n",
+                self._token("error", "#F06464"),
+            )
             return
         session = self._supervisor.start(
             cmd,
@@ -157,13 +172,14 @@ class _TerminalSessionWidget(QWidget):
         new_path = os.path.abspath(os.path.join(self._cwd, target))
         if os.path.isdir(new_path):
             self._cwd = new_path
-            self._append(f"[cwd] {self._cwd}\n", "#858585")
+            self.cwd_label.setText(self._cwd)
+            self._append(f"[cwd] {self._cwd}\n", self._token("text_faint", "#687487"))
         else:
-            self._append(f"Directory not found: {target}\n", "#f44747")
+            self._append(f"Directory not found: {target}\n", self._token("error", "#F06464"))
 
     def _append(self, text: str, color: str | None = None) -> None:
         if color is None:
-            color = self._tokens["terminal_fg"] if self._tokens else "#d4d4d4"
+            color = self._token("terminal_fg", "#E7EAF0")
         cursor = self.output.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         char_fmt = QTextCharFormat()
@@ -174,17 +190,18 @@ class _TerminalSessionWidget(QWidget):
 
     def kill_process(self) -> None:
         if self._session_id and self._supervisor.stop(self._session_id):
-            self._append("\n[process killed]\n", "#dcdcaa")
+            self._append("\n[process killed]\n", self._token("warning", "#F4B544"))
 
     def _on_supervisor_output(self, session_id: str, stream: str, text: str) -> None:
         if session_id == self._session_id:
-            self._append(text, "#f44747" if stream == "stderr" else None)
+            err_color = self._token("error", "#F06464") if stream == "stderr" else None
+            self._append(text, err_color)
 
     def _on_supervisor_finished(self, session: ProcessSession) -> None:
         if session.id != self._session_id:
             return
         reason = "timed out" if session.timed_out else "cancelled" if session.cancelled else f"exit {session.exit_code}"
-        self._append(f"\n[{reason}]\n", "#858585")
+        self._append(f"\n[{reason}]\n", self._token("text_faint", "#687487"))
 
 
 class TerminalPanel(QWidget):
@@ -202,9 +219,9 @@ class TerminalPanel(QWidget):
         self._supervisor = supervisor or ProcessSupervisor()
         self._cwd = os.getcwd()
         self._shell = ""
-        self._font_family = "Consolas"
+        self._font_family = "JetBrains Mono"
         self._font_size = 10
-        self._tokens: dict | None = None
+        self._tokens: dict | None = DEFAULT_TOKENS
         self.output_received.connect(self._on_supervisor_output)
         self.process_finished.connect(self._on_supervisor_finished)
         layout = QVBoxLayout(self)
@@ -212,15 +229,13 @@ class TerminalPanel(QWidget):
         layout.setSpacing(0)
 
         # ── Top toolbar ───────────────────────────────────────────────
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(12, 6, 12, 6)
+        toolbar_wrap = QWidget()
+        toolbar_wrap.setObjectName("panelToolbar")
+        toolbar = QHBoxLayout(toolbar_wrap)
+        toolbar.setContentsMargins(12, 8, 12, 8)
         toolbar.setSpacing(6)
-        from aura.ui.qt import QLabel
-        lbl = QLabel("Terminal")
-        lbl.setObjectName("panelTitle")
-        toolbar.addWidget(lbl)
+        toolbar.addWidget(SectionHeader("Terminal"))
         toolbar.addStretch()
-        from aura.ui.qt import QPushButton
         add_button = QPushButton("+ New")
         add_button.setObjectName("compactButton")
         add_button.setProperty("secondary", True)
@@ -231,9 +246,10 @@ class TerminalPanel(QWidget):
         close_button.setProperty("secondary", True)
         close_button.clicked.connect(self.close_current)
         toolbar.addWidget(close_button)
-        layout.addLayout(toolbar)
+        layout.addWidget(toolbar_wrap)
 
         self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
         self.tabs.setTabsClosable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         layout.addWidget(self.tabs, 1)
