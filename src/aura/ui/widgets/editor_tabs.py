@@ -13,6 +13,7 @@ class EditorTabs(QTabWidget):
     cursor_position_changed = Signal(int, int)
     file_saved = Signal(str)
     file_closed = Signal(str)
+    ai_action_requested = Signal(str, str, str)  # action, file_path, code
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -69,6 +70,7 @@ class EditorTabs(QTabWidget):
     def _wire_editor(self, editor: CodeEditor) -> None:
         editor.text_changed.connect(lambda e=editor: self._update_tab_title(e))
         editor.cursor_position_changed.connect(self.cursor_position_changed.emit)
+        editor.ai_action_requested.connect(self.ai_action_requested.emit)
 
     def _apply_preferences(self, editor: CodeEditor) -> None:
         family, size, tab_width, word_wrap = self._editor_preferences

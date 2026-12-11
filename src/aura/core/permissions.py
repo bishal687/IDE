@@ -30,6 +30,8 @@ READ_TOOLS = {
     "search_code",
     "get_workspace_info",
     "get_command_output",
+    "git_status",
+    "git_diff",
 }
 WRITE_TOOLS = {"write_file", "edit_file"}
 EXEC_TOOLS = {"run_command", "run_python", "run_project"}

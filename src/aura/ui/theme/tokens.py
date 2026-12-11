@@ -915,21 +915,107 @@ QFrame#kiloBanner[state="warn"] {{ border-color: {t["warning"]}; }}
 QFrame#kiloBanner[state="error"] {{ border-color: {t["error"]}; }}
 QFrame#kiloBanner[state="ok"] {{ border-color: {t["success"]}; }}
 
-/* Tool cards */
+/* Tool, Thought & Plan cards */
 QFrame#toolCard {{
     background: {t["chat_tool_bg"]};
     border: 1px solid {t["chat_tool_border"]};
     border-radius: {RADIUS["md"]}px;
 }}
-QFrame#toolCard[state="run"] {{ border-left: 2px solid {t["accent"]}; }}
-QFrame#toolCard[state="done"] {{ border-left: 2px solid {t["success"]}; }}
-QFrame#toolCard[state="fail"] {{ border-left: 2px solid {t["error"]}; }}
+QFrame#toolCard[state="run"] {{
+    border-color: {_rgba(t["accent"], 0.45)};
+    background: {accent_subtle};
+}}
+QFrame#toolCard[state="done"] {{
+    border-color: {_rgba(t["success"], 0.40)};
+}}
+QFrame#toolCard[state="fail"] {{
+    border-color: {_rgba(t["error"], 0.50)};
+    background: {error_tint};
+}}
+QFrame#thoughtCard {{
+    background: {t["surface_alt"]};
+    border: 1px solid {_rgba(t["accent"], 0.32)};
+    border-radius: {RADIUS["md"]}px;
+}}
+QLabel#toolCardBadge {{
+    color: {t["accent_soft"]};
+    font-size: 9pt;
+    font-weight: 700;
+}}
+QLabel#toolCardTitle {{
+    color: {t["text"]};
+    font-size: 9pt;
+    font-weight: 600;
+}}
+QLabel#toolCardPreview {{
+    color: {t["text_faint"]};
+    font-family: {MONO_STACK};
+    font-size: 8pt;
+}}
+QPlainTextEdit#toolCardBody {{
+    background: {t["editor_bg"]};
+    color: {t["text_muted"]};
+    border: 1px solid {t["border"]};
+    border-radius: {RADIUS["sm"]}px;
+    font-family: {MONO_STACK};
+    font-size: 8pt;
+    padding: 6px;
+}}
 
 /* Plan card */
 QFrame#planCard {{
     background: {t["surface"]};
     border: 1px solid {t["accent_border"]};
     border-radius: {RADIUS["md"]}px;
+}}
+QLabel#planStepRow {{
+    color: {t["text_muted"]};
+    font-size: 9pt;
+    padding: 1px 0;
+}}
+
+/* Chat starters, context chips & inline code actions */
+QPushButton#starterBtn {{
+    background: {t["surface_alt"]};
+    color: {t["text"]};
+    border: 1px solid {t["border"]};
+    border-radius: {RADIUS["md"]}px;
+    padding: 7px 12px;
+    text-align: left;
+    font-size: 9pt;
+    font-weight: 500;
+}}
+QPushButton#starterBtn:hover {{
+    background: {t["surface_hover"]};
+    border-color: {t["accent_border"]};
+}}
+QPushButton#contextChip {{
+    background: {accent_subtle};
+    color: {t["accent_soft"]};
+    border: 1px solid {t["accent_border"]};
+    border-radius: {RADIUS["sm"]}px;
+    padding: 2px 8px;
+    font-size: 8pt;
+    font-weight: 500;
+}}
+QPushButton#contextChip:hover {{
+    background: {error_tint};
+    color: {t["error"]};
+    border-color: {_rgba(t["error"], 0.45)};
+}}
+QPushButton#codeBlockBtn {{
+    background: transparent;
+    color: {t["text_muted"]};
+    border: 1px solid {t["border"]};
+    border-radius: {RADIUS["xs"]}px;
+    padding: 2px 7px;
+    font-size: 8pt;
+    min-height: 16px;
+}}
+QPushButton#codeBlockBtn:hover {{
+    background: {t["surface_hover"]};
+    color: {t["text"]};
+    border-color: {t["border_strong"]};
 }}
 
 /* Compact action buttons */
@@ -1109,8 +1195,8 @@ QLabel#chip {{
     background: {t["surface_alt"]};
     color: {t["text_muted"]};
     border: 1px solid {t["border"]};
-    border-radius: 10px;
-    padding: 3px 10px;
+    border-radius: {RADIUS["sm"]}px;
+    padding: 3px 9px;
     font-size: 8pt;
     font-weight: 500;
 }}
@@ -1272,14 +1358,14 @@ QFrame#resultCard, QFrame#taskCard, QFrame#approvalCard {{
     border-radius: {RADIUS["lg"]}px;
 }}
 QFrame#taskCard {{
-    border-left: 3px solid {t["accent"]};
+    border-color: {_rgba(t["accent"], 0.45)};
+    background: {accent_subtle};
 }}
 QFrame#resultCard {{
-    border-left: 3px solid {t["success"]};
+    border-color: {_rgba(t["success"], 0.42)};
 }}
 QFrame#approvalCard {{
-    border: 1px solid {_rgba(t["warning"], 0.6)};
-    border-left: 3px solid {t["warning"]};
+    border: 1px solid {_rgba(t["warning"], 0.55)};
     background: {t["surface"]};
 }}
 QLabel#taskDot {{
@@ -1475,10 +1561,10 @@ QFrame#codeBlock QTextEdit {{
 }}
 
 /* Activity state borders */
-QFrame#activityRow[state="run"] {{ border-left: 2px solid {t["accent"]}; }}
-QFrame#activityRow[state="done"] {{ border-left: 2px solid {t["success"]}; }}
-QFrame#activityRow[state="fail"] {{ border-left: 2px solid {t["error"]}; }}
-QFrame#activityRow[state="wait"] {{ border-left: 2px solid {t["warning"]}; }}
+QFrame#activityRow[state="run"] {{ border-color: {_rgba(t["accent"], 0.45)}; }}
+QFrame#activityRow[state="done"] {{ border-color: {_rgba(t["success"], 0.40)}; }}
+QFrame#activityRow[state="fail"] {{ border-color: {_rgba(t["error"], 0.50)}; }}
+QFrame#activityRow[state="wait"] {{ border-color: {_rgba(t["warning"], 0.50)}; }}
 
 /* ======================================================
    Context sidebar extras

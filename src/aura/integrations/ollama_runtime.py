@@ -1,4 +1,4 @@
-﻿"""Managed local Ollama runtime/service integration.
+"""Managed local Ollama runtime/service integration.
 
 This module owns detection, health checks, and Kali-managed start/stop/restart
 of a local Ollama server. It does not install Ollama silently and does not
@@ -70,6 +70,11 @@ class OllamaRuntimeManager:
         self.state_path = state_path or (data_dir() / "ollama_runtime.json")
         self._command_runner = command_runner
         self._managed_process: subprocess.Popen | None = None
+
+    def set_base_url(self, base_url: str) -> str:
+        """Update and normalize the Ollama endpoint URL."""
+        self.base_url = _normalize_base_url(base_url)
+        return self.base_url
 
     # -- detection -----------------------------------------------------
     def detect_executable(self) -> str:
@@ -196,17 +201,66 @@ class OllamaRuntimeManager:
     def delete_model(self, name: str) -> dict[str, Any]:
         return self._delete_json("/api/delete", {"model": name})
 
+    def copy_model(self, source: str, destination: str) -> dict[str, Any]:
+        """Duplicate or alias a local model via /api/copy."""
+        res = self._post_json("/api/copy", {"source": source, "destination": destination})
+        if not res:
+            return {"ok": True, "source": source, "destination": destination}
+        return res
+
+    def create_model(
+        self,
+        name: str,
+        *,
+        from_model: str = "",
+        system: str = "",
+        template: str = "",
+        parameters: dict[str, Any] | None = None,
+        modelfile: str = "",
+    ) -> dict[str, Any]:
+        """Create a custom local Ollama model via /api/create."""
+        payload: dict[str, Any] = {"model": name, "stream": False}
+        if modelfile.strip():
+            # Parse common Modelfile directives or pass raw modelfile for compatibility.
+            payload["modelfile"] = modelfile
+            for line in modelfile.splitlines():
+                stripped = line.strip()
+                if stripped.upper().startswith("FROM ") and not from_model:
+                    from_model = stripped[5:].strip()
+        if from_model:
+            payload["from"] = from_model
+        if system:
+            payload["system"] = system
+        if template:
+            payload["template"] = template
+        if parameters:
+            payload["parameters"] = parameters
+        return self._post_json("/api/create", payload)
+
+    def embed(self, model: str, inputs: str | list[str]) -> dict[str, Any]:
+        """Generate vector embeddings via /api/embed."""
+        return self._post_json("/api/embed", {"model": model, "input": inputs})
+
     def unload_model(self, name: str) -> dict[str, Any]:
         """Request Ollama to unload a model from memory (keep_alive=0)."""
         # /api/generate with empty prompt is the documented unload path.
         return self._post_json("/api/generate", {"model": name, "prompt": "", "keep_alive": 0})
 
-    def load_model(self, name: str, *, keep_alive: str = "10m") -> dict[str, Any]:
+    def load_model(
+        self,
+        name: str,
+        *,
+        keep_alive: str = "10m",
+        num_ctx: int | None = None,
+    ) -> dict[str, Any]:
         """Ask Ollama to load a model into memory (may consume RAM/VRAM).
 
         Uses an empty prompt; caller must confirm before invoking.
         """
-        return self._post_json("/api/generate", {"model": name, "prompt": "", "keep_alive": keep_alive})
+        payload: dict[str, Any] = {"model": name, "prompt": "", "keep_alive": keep_alive}
+        if isinstance(num_ctx, int) and num_ctx > 0:
+            payload["options"] = {"num_ctx": num_ctx}
+        return self._post_json("/api/generate", payload)
 
     def smoke_test(self, name: str, *, prompt: str = "Reply with the word OK only.") -> dict[str, Any]:
         """Run a minimal local generation. This may load the model into memory."""
@@ -214,6 +268,33 @@ class OllamaRuntimeManager:
             "/api/generate",
             {"model": name, "prompt": prompt, "stream": False, "options": {"num_predict": 16}},
         )
+
+    @staticmethod
+    def format_running_models(running_models: list[dict[str, Any]]) -> str:
+        """Format /api/ps entries with RAM/VRAM usage and expiry info."""
+        if not running_models:
+            return "none reported"
+        parts: list[str] = []
+        for m in running_models:
+            if not isinstance(m, dict):
+                continue
+            name = str(m.get("name") or m.get("model") or "").strip()
+            if not name:
+                continue
+            size = m.get("size")
+            vram = m.get("size_vram")
+            meta: list[str] = []
+            if isinstance(size, int) and size > 0:
+                meta.append(f"{size / (1024 ** 3):.1f} GB")
+            if isinstance(vram, int) and isinstance(size, int) and size > 0:
+                pct = int(round((vram / size) * 100))
+                meta.append(f"{pct}% VRAM")
+            expires = str(m.get("expires_at") or "").strip()
+            if expires:
+                meta.append(f"exp {expires[:19].replace('T', ' ')}")
+            parts.append(f"{name} ({', '.join(meta)})" if meta else name)
+        return ", ".join(parts) if parts else "reported but unnamed"
+
 
     def pull_model(
         self,

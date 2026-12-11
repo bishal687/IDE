@@ -211,6 +211,9 @@ class MainWindow(QMainWindow):
         self.preview_panel = PreviewPanel(self)
         self.context_sidebar = ContextSidebar(self)
         self.local_models_panel = LocalModelsPanel(self)
+        cfg = self.state.config_service.config
+        if cfg.ai.base_url:
+            self.local_models_panel.set_base_url(cfg.ai.base_url)
         root = str(self.state.workspace.root) if self.state.workspace.root else ""
         if root:
             self.local_models_panel.set_workspace_root(root)
@@ -679,6 +682,19 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(message, 5000)
 
+    def _on_local_base_url_changed(self, base_url: str) -> None:
+        cfg = self.state.config_service.config
+        cfg.ai.base_url = base_url
+        self.state.config_service.save()
+        self.state.initialize()
+        self.chat_panel.runtime = self.state.agent_runtime
+        self.chat_panel.session = self.state.agent_runtime.create_session()
+        self.chat_panel.refresh_runtime_state()
+        self.settings_workspace.load_config(cfg)
+        self.header.set_model(self._model_status_text())
+        self.statusBar().showMessage(f"Ollama URL updated: {base_url}", 4000)
+        self._check_provider_health()
+
     def _assign_model_role(self, role: str, model_name: str) -> None:
         cfg = self.state.config_service.config
         attr = {
@@ -1051,9 +1067,133 @@ class MainWindow(QMainWindow):
         self.automation_panel.workflow_run_requested.connect(self._run_automation_workflow)
         self.local_models_panel.status_changed.connect(self._on_local_models_status)
         self.local_models_panel.model_selected.connect(self._on_local_model_selected)
+        self.local_models_panel.base_url_changed.connect(self._on_local_base_url_changed)
+        self.local_models_panel.models_discovered.connect(self.chat_panel.set_runtime_models)
         self.editor_tabs.current_file_changed.connect(lambda _path: self._refresh_context())
+        self.editor_tabs.ai_action_requested.connect(self._on_editor_ai_action)
+        self.chat_panel.code_insert_requested.connect(self._insert_code_into_editor)
+        self.chat_panel.context_requested.connect(self._attach_workspace_context)
+        self.chat_panel.model_selected.connect(self._on_local_model_selected)
         self.context_sidebar.action_requested.connect(self._on_context_action)
         self.context_sidebar.file_activated.connect(self.editor_tabs.open_file)
+
+    def _insert_code_into_editor(self, code: str) -> None:
+        editor = self.editor_tabs.current_editor() or self.editor_tabs.new_untitled()
+        editor.editor.insertPlainText(code)
+        self.workspace_stack.setCurrentWidget(self.editor_tabs)
+        editor.editor.setFocus()
+        self.statusBar().showMessage("Inserted code block into editor", 3000)
+
+    def _attach_workspace_context(self, kind: str) -> None:
+        if kind == "active_file":
+            editor = self.editor_tabs.current_editor()
+            if editor is None:
+                self.statusBar().showMessage("No active file open in editor", 3000)
+                return
+            name = Path(editor.path).name if editor.path else "Untitled"
+            text = editor.text()
+            if not text.strip():
+                self.statusBar().showMessage("Active file is empty", 3000)
+                return
+            self.chat_panel.attach_context(f"File: {name}", text[:24000])
+            self.statusBar().showMessage(f"Attached {name} to chat", 3000)
+            return
+
+        if kind == "selection":
+            editor = self.editor_tabs.current_editor()
+            if editor is None or not editor.editor.textCursor().hasSelection():
+                self.statusBar().showMessage("Select code in the editor first", 3000)
+                return
+            name = Path(editor.path).name if editor.path else "Untitled"
+            sel = editor.editor.textCursor().selectedText().replace("\u2029", "\n")
+            self.chat_panel.attach_context(f"Selection: {name}", sel[:16000])
+            self.statusBar().showMessage(f"Attached selection from {name}", 3000)
+            return
+
+        if kind == "git_diff":
+            root = self.state.workspace.root
+            if root is None:
+                self.statusBar().showMessage("Open a workspace first", 3000)
+                return
+            from aura.integrations.git import GitAdapter
+
+            adapter = GitAdapter(str(root))
+            try:
+                if not adapter.is_repo():
+                    self.statusBar().showMessage("Current workspace is not a Git repository", 3000)
+                    return
+                diff = adapter.diff()
+            except Exception as exc:
+                self.statusBar().showMessage(f"Git diff failed: {exc}", 4000)
+                return
+            if not diff.strip():
+                self.statusBar().showMessage("Working tree has no unstaged diff", 3000)
+                return
+            self.chat_panel.attach_context("Git Diff", diff[:24000])
+            self.statusBar().showMessage("Attached Git diff to chat", 3000)
+            return
+
+        if kind == "workspace":
+            root = self.state.workspace.root
+            if root is None:
+                self.statusBar().showMessage("Open a workspace first", 3000)
+                return
+            try:
+                entries = sorted(p.name + ("/" if p.is_dir() else "") for p in root.iterdir())[:60]
+            except OSError:
+                entries = []
+            open_tabs = [Path(p).name for p in self.editor_tabs.open_paths()]
+            summary = (
+                f"Workspace root: {root}\n"
+                f"Open tabs: {', '.join(open_tabs) or 'none'}\n"
+                f"Top-level entries: {', '.join(entries) or 'none'}"
+            )
+            self.chat_panel.attach_context(f"Workspace: {root.name}", summary)
+            self.statusBar().showMessage("Attached workspace overview to chat", 3000)
+            return
+
+        if kind == "kilo_rules":
+            from aura.integrations.kilo_config import discover_rules, read_rule_file
+
+            rules = discover_rules(self.state.workspace.root)
+            if not rules:
+                self.statusBar().showMessage("No Kilo rules or AGENTS.md files found", 3000)
+                return
+            parts: list[str] = []
+            for r in rules[:6]:
+                text = read_rule_file(Path(r["path"])).strip()
+                if text:
+                    parts.append(f"### [{r['scope']}] {r['name']}\n{text[:4000]}")
+            if not parts:
+                self.statusBar().showMessage("Kilo rule files are empty", 3000)
+                return
+            self.chat_panel.attach_context("Kilo Rules", "\n\n".join(parts)[:20000])
+            self.statusBar().showMessage(f"Attached {len(parts)} rule file(s) to chat", 3000)
+
+    def _on_editor_ai_action(self, action: str, file_path: str, code: str) -> None:
+        self._select_workspace("agent")
+        label = Path(file_path).name if file_path else "Selection"
+        self.chat_panel.attach_context(f"{label} ({action})", code[:16000])
+        prompts = {
+            "explain": f"Explain how `{label}` works, including key control flow, inputs, and side effects.",
+            "review": f"Review `{label}` for bugs, edge cases, security issues, and maintainability improvements.",
+            "refactor": f"Propose a clean, safer refactor for `{label}` without changing its public behavior.",
+            "docs": f"Generate clear docstrings and inline documentation for `{label}`.",
+        }
+        prompt = prompts.get(action, f"Analyze `{label}`:")
+        self.chat_panel.set_prefilled_prompt(prompt, auto_send=False)
+        self.chat_panel.input.setFocus()
+
+    def _trigger_editor_action(self, action: str) -> None:
+        editor = self.editor_tabs.current_editor()
+        if editor is None:
+            self.statusBar().showMessage("Open a file in the editor first", 3000)
+            return
+        code = editor.selected_or_all_text()
+        if not code.strip():
+            self.statusBar().showMessage("Current file is empty", 3000)
+            return
+        self._on_editor_ai_action(action, str(editor.path or ""), code)
 
     def _on_agent_activity(self, phase: str, title: str, detail: str) -> None:
         if phase == "start":
@@ -1238,6 +1378,11 @@ class MainWindow(QMainWindow):
         palette.add_command("ai_model", "Tools: AI Model", self.open_model_dialog)
         palette.add_command("settings", "Tools: Settings", self.open_settings)
         palette.add_command("quick_open", "Go: Quick Open", self.show_quick_open)
+        palette.add_command("agent_review_file", "Agent: Review Active File", lambda: self._trigger_editor_action("review"))
+        palette.add_command("agent_explain_sel", "Agent: Explain Selection or File", lambda: self._trigger_editor_action("explain"))
+        palette.add_command("agent_docs_file", "Agent: Generate Docstrings", lambda: self._trigger_editor_action("docs"))
+        palette.add_command("kilo_fork", "Kilo: Fork Active Session", self.chat_panel.fork_kilo_session)
+        palette.add_command("kilo_close", "Kilo: Close Active Session", self.chat_panel.close_kilo_session)
         if root:
             palette.add_command("refresh_git", "Git: Refresh", self.git_panel.refresh)
         palette.exec()

@@ -119,6 +119,38 @@ class KiloCLI:
             if "free" in name.lower()
         ]
 
+    def discover_models_grouped(self, timeout: float = 30.0) -> dict[str, list[str]]:
+        """Return Kilo models grouped into free, local Ollama, other, and all lists."""
+        all_models = self.available_models(timeout=timeout)
+        free = [m for m in all_models if "free" in m.lower()]
+        local = [m for m in all_models if m.startswith("ollama/")]
+        other = [m for m in all_models if m not in free and m not in local]
+        return {"free": free, "local": local, "other": other, "all": all_models}
+
+    def auth_status(self, timeout: float = 10.0) -> dict[str, str | bool]:
+        """Probe Kilo CLI authentication status safely without mutating credentials."""
+        path = shutil.which(self.binary)
+        if not path:
+            return {"authenticated": False, "summary": "kilo not found in PATH"}
+        for subcmd in (["auth", "status"], ["whoami"]):
+            try:
+                proc = subprocess.run(
+                    [*self._command(path), *subcmd],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                )
+            except (OSError, subprocess.SubprocessError, RuntimeError):
+                continue
+            combined = strip_ansi(f"{proc.stdout}\n{proc.stderr}").strip()
+            if proc.returncode == 0 and combined:
+                lower = combined.lower()
+                unauth = any(tok in lower for tok in ("not logged", "unauthenticated", "login required"))
+                return {"authenticated": not unauth, "summary": combined.splitlines()[0][:120]}
+        return {"authenticated": False, "summary": "Unknown auth status"}
+
     def run_stream(
         self,
         prompt: str,

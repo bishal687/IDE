@@ -75,6 +75,13 @@ class AgentMessageDelta:
 
 
 @dataclass(frozen=True)
+class AgentThoughtDelta:
+    session_id: str
+    text: str
+    replayed: bool = False
+
+
+@dataclass(frozen=True)
 class AgentMessageComplete:
     session_id: str
     stop_reason: str
@@ -185,6 +192,7 @@ class TaskCompleted:
 ACPEvent: TypeAlias = (
     AgentMessageStart
     | AgentMessageDelta
+    | AgentThoughtDelta
     | AgentMessageComplete
     | ToolCallStart
     | ToolCallUpdate
@@ -678,6 +686,7 @@ class KiloACPClient:
         if not isinstance(result, dict) or not self._session_id(result):
             raise KiloACPError("Kilo ACP session/fork did not return a session ID")
         self._register_session(result, str(Path(cwd).resolve()))
+        self.current_session_id = self._session_id(result)
         return result
 
     def resolve_permission(self, request_id: int | str, option_id: str | None) -> None:
@@ -810,6 +819,10 @@ class KiloACPClient:
             content = update.get("content")
             text = content.get("text", "") if isinstance(content, dict) else ""
             return [AgentMessageDelta(session_id, str(text), replayed)]
+        if kind == "agent_thought_chunk":
+            content = update.get("content")
+            text = content.get("text", "") if isinstance(content, dict) else ""
+            return [AgentThoughtDelta(session_id, str(text), replayed)]
         if kind in {"tool_call", "tool_call_update"}:
             tool_call_id = str(update.get("toolCallId", ""))
             title = str(update.get("title", update.get("name", "Tool")))

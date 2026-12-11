@@ -1,4 +1,4 @@
-﻿"""Workspace-scoped tools for the agent."""
+"""Workspace-scoped tools for the agent."""
 from __future__ import annotations
 
 import os
@@ -297,6 +297,54 @@ class AgentTools:
         root = self._root()
         return {"root": str(root), "name": root.name}
 
+    def git_status(self, path: str = ".") -> dict[str, Any]:
+        """Return repository branch and changed file entries for the active workspace."""
+        root = self._root()
+        target = self.workspace.resolve(path) if path and path != "." else root
+        from aura.integrations.git import GitAdapter
+
+        adapter = GitAdapter(str(target if target.is_dir() else root))
+        if not adapter.is_repo():
+            return {"is_repo": False, "branch": "", "entries": [], "error": "Not a git repository"}
+        st = adapter.status()
+        entries = [
+            {
+                "path": e.path,
+                "index_status": e.index_status,
+                "worktree_status": e.worktree_status,
+                "staged": e.index_status not in (" ", "?"),
+            }
+            for e in st.entries[:200]
+        ]
+        return {
+            "is_repo": True,
+            "branch": st.branch or "HEAD",
+            "count": len(st.entries),
+            "truncated": len(st.entries) > 200,
+            "entries": entries,
+        }
+
+    def git_diff(self, path: str = "", staged: bool = False) -> dict[str, Any]:
+        """Return unified Git diff for the workspace or a single file."""
+        root = self._root()
+        from aura.integrations.git import GitAdapter
+
+        adapter = GitAdapter(str(root))
+        if not adapter.is_repo():
+            return {"is_repo": False, "diff": "", "error": "Not a git repository"}
+        rel = ""
+        if path:
+            target = self.workspace.resolve(path)
+            rel = target.resolve().relative_to(root).as_posix()
+        diff_text = adapter.diff(path=rel or None, staged=bool(staged))
+        return {
+            "is_repo": True,
+            "path": rel,
+            "staged": bool(staged),
+            "diff": diff_text[:24000],
+            "truncated": len(diff_text) > 24000,
+        }
+
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {"type": "function", "function": {"name": "list_files", "description": "List files in workspace.", "parameters": {"type": "object", "properties": {"path": {"type": "string", "default": "."}, "max_depth": {"type": "integer", "default": 4}}, "required": []}}},
@@ -307,6 +355,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {"type": "function", "function": {"name": "delete_file", "description": "Delete a file or directory. Risky; requires approval.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
     {"type": "function", "function": {"name": "search_files", "description": "Find files by name pattern.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string", "default": "."}}, "required": ["pattern"]}}},
     {"type": "function", "function": {"name": "search_code", "description": "Search text in workspace files.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "path": {"type": "string", "default": "."}}, "required": ["query"]}}},
+    {"type": "function", "function": {"name": "git_status", "description": "Inspect Git branch and working tree status.", "parameters": {"type": "object", "properties": {"path": {"type": "string", "default": "."}}, "required": []}}},
+    {"type": "function", "function": {"name": "git_diff", "description": "Inspect unified Git diff for workspace or file.", "parameters": {"type": "object", "properties": {"path": {"type": "string", "default": ""}, "staged": {"type": "boolean", "default": False}}, "required": []}}},
     {"type": "function", "function": {"name": "run_command", "description": "Run shell command in workspace. Risky; requires approval.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}, "timeout": {"type": "integer", "default": 120}}, "required": ["command"]}}},
     {"type": "function", "function": {"name": "run_python", "description": "Run Python code or file in workspace. Requires approval.", "parameters": {"type": "object", "properties": {"code": {"type": "string", "default": ""}, "file": {"type": "string", "default": ""}, "timeout": {"type": "integer", "default": 120}}, "required": []}}},
     {"type": "function", "function": {"name": "run_project", "description": "Run project default command or provided command. Requires approval.", "parameters": {"type": "object", "properties": {"command": {"type": "string", "default": ""}, "timeout": {"type": "integer", "default": 120}}, "required": []}}},

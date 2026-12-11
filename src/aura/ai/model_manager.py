@@ -1,4 +1,4 @@
-﻿"""Provider factory and model manager."""
+"""Provider factory and model manager."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -180,18 +180,39 @@ class ModelManager:
         messages: list[ChatMessage],
         *,
         model: str | None = None,
+        role: str | None = None,
         temperature: float | None = None,
         tools: list[dict[str, Any]] | None = None,
         stream: bool = True,
+        options: dict[str, Any] | None = None,
+        keep_alive: str | int | None = None,
     ) -> AsyncIterator[StreamChunk]:
         pc = self._provider_config()
         provider = self.get_provider()
-        use_model = model or pc.model
+        use_model = model or (self.get_model(role) if role else pc.model)
         temp = self.config.ai.temperature if temperature is None else temperature
+        kwargs: dict[str, Any] = {
+            "model": use_model,
+            "temperature": temp,
+            "tools": tools,
+            "stream": stream,
+        }
+        if isinstance(provider, (OllamaProvider, OllamaOpenAICompatProvider)):
+            merged_opts: dict[str, Any] = {}
+            num_ctx = getattr(self.config.ai, "ollama_context_tokens", None)
+            num_predict = getattr(self.config.ai, "ollama_output_tokens", None)
+            if isinstance(num_ctx, int) and num_ctx > 0:
+                merged_opts["num_ctx"] = num_ctx
+            if isinstance(num_predict, int) and num_predict > 0:
+                merged_opts["num_predict"] = num_predict
+            if options:
+                merged_opts.update(options)
+            if merged_opts:
+                kwargs["options"] = merged_opts
+            if keep_alive is not None:
+                kwargs["keep_alive"] = keep_alive
         try:
-            async for chunk in provider.chat(
-                messages, model=use_model, temperature=temp, tools=tools, stream=stream
-            ):
+            async for chunk in provider.chat(messages, **kwargs):
                 yield chunk
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             if pc.provider in ("ollama", "ollama_v1"):

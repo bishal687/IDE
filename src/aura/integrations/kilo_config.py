@@ -187,6 +187,141 @@ class KiloConfigManager:
             return KiloConfigChange(path=self.path, changed=False)
         return self.save(data, allow_sidecar_for_jsonc=allow_sidecar_for_jsonc)
 
+    def list_mcp_servers(self) -> dict[str, Any]:
+        """Return configured MCP servers from Kilo config."""
+        try:
+            data = self.load()
+        except Exception:
+            return {}
+        mcp = data.get("mcp")
+        if not isinstance(mcp, dict):
+            return {}
+        return {str(k): v for k, v in mcp.items() if isinstance(v, dict)}
+
+    def upsert_mcp_server(
+        self,
+        name: str,
+        config: dict[str, Any],
+        *,
+        allow_sidecar_for_jsonc: bool = False,
+    ) -> KiloConfigChange:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("MCP server name is required")
+        if not isinstance(config, dict):
+            raise ValueError("MCP server config must be an object")
+        data = self.load()
+        before = json.dumps(data, sort_keys=True)
+        mcp = data.setdefault("mcp", {})
+        if not isinstance(mcp, dict):
+            raise ValueError("Kilo config 'mcp' must be an object")
+        mcp[clean_name] = dict(config)
+        if json.dumps(data, sort_keys=True) == before:
+            return KiloConfigChange(path=self.path, changed=False)
+        return self.save(data, allow_sidecar_for_jsonc=allow_sidecar_for_jsonc)
+
+    def remove_mcp_server(
+        self,
+        name: str,
+        *,
+        allow_sidecar_for_jsonc: bool = False,
+    ) -> KiloConfigChange:
+        clean_name = name.strip()
+        data = self.load()
+        mcp = data.get("mcp")
+        if not isinstance(mcp, dict) or clean_name not in mcp:
+            return KiloConfigChange(path=self.path, changed=False)
+        mcp.pop(clean_name, None)
+        return self.save(data, allow_sidecar_for_jsonc=allow_sidecar_for_jsonc)
+
+    def set_provider_config(
+        self,
+        provider_id: str,
+        settings: dict[str, Any],
+        *,
+        set_default_model: str = "",
+        allow_sidecar_for_jsonc: bool = False,
+    ) -> KiloConfigChange:
+        clean_id = provider_id.strip()
+        if not clean_id:
+            raise ValueError("Provider ID is required")
+        data = self.load()
+        before = json.dumps(data, sort_keys=True)
+        provider = data.setdefault("provider", {})
+        if not isinstance(provider, dict):
+            raise ValueError("Kilo config 'provider' must be an object")
+        entry = provider.setdefault(clean_id, {})
+        if not isinstance(entry, dict):
+            raise ValueError(f"Kilo config 'provider.{clean_id}' must be an object")
+        for key, value in settings.items():
+            entry[key] = value
+        if set_default_model.strip():
+            data["model"] = set_default_model.strip()
+        if json.dumps(data, sort_keys=True) == before:
+            return KiloConfigChange(path=self.path, changed=False)
+        return self.save(data, allow_sidecar_for_jsonc=allow_sidecar_for_jsonc)
+
+
+def discover_rules(project_root: Path | None = None) -> list[dict[str, str]]:
+    """Discover Kilo/AGENTS rule files from project and global config locations."""
+    found: list[dict[str, str]] = []
+    seen: set[Path] = set()
+
+    def _add(scope: str, path: Path) -> None:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        if resolved in seen or not path.is_file():
+            return
+        seen.add(resolved)
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            content = ""
+        first_line = next((ln.strip() for ln in content.splitlines() if ln.strip()), "")
+        found.append(
+            {
+                "scope": scope,
+                "name": path.name,
+                "path": str(path),
+                "preview": first_line[:120],
+            }
+        )
+
+    if project_root is not None:
+        _add("project", project_root / ".kilorules")
+        _add("project", project_root / "AGENTS.md")
+        rules_dir = project_root / ".kilocode" / "rules"
+        if rules_dir.is_dir():
+            for child in sorted(rules_dir.glob("*.md")):
+                _add("project", child)
+
+    global_base = Path.home() / ".config" / "kilo"
+    _add("global", global_base / "AGENTS.md")
+    global_rules = global_base / "rules"
+    if global_rules.is_dir():
+        for child in sorted(global_rules.glob("*.md")):
+            _add("global", child)
+
+    return found
+
+
+def read_rule_file(path: Path) -> str:
+    """Safely read a Kilo/AGENTS rule file."""
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def save_rule_file(path: Path, content: str) -> Path:
+    """Atomically write a Kilo/AGENTS rule file with parent directory creation."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
 
 def inspect_effective_ollama(
     project_root: Path | None = None,

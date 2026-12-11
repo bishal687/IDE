@@ -1,4 +1,4 @@
-﻿"""AI provider interfaces and base types."""
+"""AI provider interfaces and base types."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -30,6 +30,9 @@ class StreamChunk:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     error: str = ""
     raw: dict[str, Any] | None = None
+    thinking: str = ""
+    prompt_tokens: int = 0
+    eval_tokens: int = 0
 
 
 class ProviderAdapter(Protocol):

@@ -1,0 +1,101 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --kali-bg: #f6f7fa;
+  --kali-sidebar: #ffffff;
+  --kali-surface: #ffffff;
+  --kali-surface-alt: #f0f3f8;
+  --kali-surface-hover: #e7ecf4;
+  --kali-border: #dde2ea;
+  --kali-border-strong: #c6ceda;
+  --kali-text: #10141b;
+  --kali-text-muted: #5a6472;
+  --kali-text-faint: #7d8694;
+  --kali-accent: #2563eb;
+  --kali-accent-soft: #3478f6;
+  --kali-selection: #d6e2fd;
+  --kali-success: #128a4e;
+  --kali-warning: #a15c00;
+  --kali-error: #c62828;
+  --kali-editor-bg: #ffffff;
+  --kali-user-bg: #eaf1ff;
+  --kali-user-border: #c9d8f5;
+  --kali-scroll-thumb: #cfd6e3;
+}
+
+:root.dark {
+  --kali-bg: #090b10;
+  --kali-sidebar: #0c0f16;
+  --kali-surface: #10141d;
+  --kali-surface-alt: #151b27;
+  --kali-surface-hover: #1b2332;
+  --kali-border: #252d3b;
+  --kali-border-strong: #37425a;
+  --kali-text: #f4f6fa;
+  --kali-text-muted: #a3adbd;
+  --kali-text-faint: #738094;
+  --kali-accent: #3478f6;
+  --kali-accent-soft: #5798ff;
+  --kali-selection: #1c2a4d;
+  --kali-success: #27c978;
+  --kali-warning: #f4b544;
+  --kali-error: #f06464;
+  --kali-editor-bg: #0b0e14;
+  --kali-user-bg: #141c2e;
+  --kali-user-border: #27406e;
+  --kali-scroll-thumb: #2b3547;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--kali-bg);
+  color: var(--kali-text);
+  font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: "Plus Jakarta Sans", "DM Sans", system-ui, sans-serif;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--kali-scroll-thumb);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--kali-border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

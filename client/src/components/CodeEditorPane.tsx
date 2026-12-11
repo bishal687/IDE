@@ -1,0 +1,303 @@
+import { useRef, useState } from 'react';
+import { Save, Search, Terminal, X } from 'lucide-react';
+import type { AgentRole, OpenTab } from '../types/ide';
+
+interface CodeEditorPaneProps {
+  tabs: OpenTab[];
+  activeTabPath: string | null;
+  diffView: { title: string; content: string } | null;
+  onCloseDiff: () => void;
+  onSelectTab: (path: string) => void;
+  onCloseTab: (path: string) => void;
+  onChangeContent: (path: string, content: string) => void;
+  onSaveTab: (path: string) => Promise<void>;
+  onTriggerAgentAction: (
+    label: string,
+    code: string,
+    prompt: string,
+    role: AgentRole
+  ) => void;
+}
+
+export function CodeEditorPane({
+  tabs,
+  activeTabPath,
+  diffView,
+  onCloseDiff,
+  onSelectTab,
+  onCloseTab,
+  onChangeContent,
+  onSaveTab,
+  onTriggerAgentAction,
+}: CodeEditorPaneProps) {
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [cursorInfo, setCursorInfo] = useState({ line: 1, col: 1 });
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeTab = tabs.find((t) => t.path === activeTabPath) ?? null;
+  const isDirty = activeTab ? activeTab.content !== activeTab.savedContent : false;
+  const lines = activeTab ? activeTab.content.split('\n') : [];
+
+  const handleSave = async () => {
+    if (!activeTab || saving) return;
+    setSaving(true);
+    try {
+      await onSaveTab(activeTab.path);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const getSelectionOrAll = (): string => {
+    if (!activeTab) return '';
+    const el = textareaRef.current;
+    if (el && el.selectionStart !== el.selectionEnd) {
+      return activeTab.content.slice(el.selectionStart, el.selectionEnd);
+    }
+    return activeTab.content.slice(0, 16000);
+  };
+
+  const updateCursor = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const before = el.value.slice(0, el.selectionStart);
+    const split = before.split('\n');
+    setCursorInfo({ line: split.length, col: split[split.length - 1].length + 1 });
+  };
+
+  const handleReplaceAll = () => {
+    if (!activeTab || !findQuery) return;
+    onChangeContent(activeTab.path, activeTab.content.split(findQuery).join(replaceQuery));
+  };
+
+  const matchCount =
+    activeTab && findQuery
+      ? activeTab.content.split(findQuery).length - 1
+      : 0;
+
+  if (diffView) {
+    return (
+      <main className="flex min-w-0 flex-1 flex-col bg-[var(--kali-editor-bg)]">
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-[var(--kali-text)]">
+            <span className="font-mono">{diffView.title}</span>
+            <span className="text-[var(--kali-text-faint)]">·</span>
+            <span className="text-[var(--kali-text-muted)]">Unified Git Diff</span>
+          </div>
+          <button
+            type="button"
+            onClick={onCloseDiff}
+            className="rounded-md border border-[var(--kali-border)] px-2.5 py-1 text-xs text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+          >
+            Back to Editor
+          </button>
+        </div>
+        <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-5">
+          {diffView.content.trim() ? (
+            diffView.content.split('\n').map((ln, idx) => {
+              const cls = ln.startsWith('+') && !ln.startsWith('+++')
+                ? 'bg-[var(--kali-success)]/12 text-[var(--kali-success)]'
+                : ln.startsWith('-') && !ln.startsWith('---')
+                ? 'bg-[var(--kali-error)]/12 text-[var(--kali-error)]'
+                : ln.startsWith('@@')
+                ? 'text-[var(--kali-accent-soft)] font-semibold'
+                : 'text-[var(--kali-text-muted)]';
+              return (
+                <div key={idx} className={`whitespace-pre px-2 py-0.5 ${cls}`}>
+                  {ln || ' '}
+                </div>
+              );
+            })
+          ) : (
+            <p className="text-[var(--kali-text-faint)]">No unstaged or staged diff for this path.</p>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="flex min-w-0 flex-1 flex-col bg-[var(--kali-editor-bg)]">
+      {/* Editor tab strip + contextual AI actions */}
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-2">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+          {tabs.map((tab) => {
+            const active = tab.path === activeTabPath;
+            const dirty = tab.content !== tab.savedContent;
+            return (
+              <div
+                key={tab.path}
+                className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'border-[var(--kali-accent)] bg-[var(--kali-editor-bg)] font-medium text-[var(--kali-text)]'
+                    : 'border-transparent text-[var(--kali-text-muted)] hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]'
+                }`}
+              >
+                <button type="button" onClick={() => onSelectTab(tab.path)}>
+                  {dirty ? `● ${tab.name}` : tab.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCloseTab(tab.path)}
+                  className="rounded p-0.5 text-[var(--kali-text-faint)] hover:bg-[var(--kali-surface-hover)] hover:text-[var(--kali-text)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {activeTab && (
+          <div className="flex items-center gap-1.5 pl-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFindOpen((v) => !v)}
+              title="Find & Replace (Ctrl+F)"
+              className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] p-1.5 text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!isDirty || saving}
+              onClick={() => void handleSave()}
+              title="Save file (Ctrl+S)"
+              className="flex items-center gap-1 rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text)] hover:border-[var(--kali-border-strong)] disabled:opacity-45 whitespace-nowrap"
+            >
+              <Save className="h-3 w-3" />
+              <span>{saving ? 'Saving...' : 'Save'}</span>
+            </button>
+            <span className="mx-1 text-[var(--kali-border-strong)]">|</span>
+            <button
+              type="button"
+              onClick={() =>
+                onTriggerAgentAction(
+                  activeTab.name,
+                  getSelectionOrAll(),
+                  `Explain how \`${activeTab.name}\` works, including its inputs, outputs, and key control flow.`,
+                  'code'
+                )
+              }
+              className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text-muted)] hover:border-[var(--kali-border-strong)] hover:text-[var(--kali-text)] whitespace-nowrap"
+            >
+              Explain
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onTriggerAgentAction(
+                  activeTab.name,
+                  getSelectionOrAll(),
+                  `Audit \`${activeTab.name}\` for bugs, edge cases, security issues, and improvements.`,
+                  'code_review'
+                )
+              }
+              className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text-muted)] hover:border-[var(--kali-border-strong)] hover:text-[var(--kali-text)] whitespace-nowrap"
+            >
+              Review
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onTriggerAgentAction(
+                  activeTab.name,
+                  getSelectionOrAll(),
+                  `Generate clear docstrings and module documentation for \`${activeTab.name}\`.`,
+                  'documentation'
+                )
+              }
+              className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text-muted)] hover:border-[var(--kali-border-strong)] hover:text-[var(--kali-text)] whitespace-nowrap"
+            >
+              Docs
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Optional Find & Replace bar */}
+      {findOpen && activeTab && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-3 py-2">
+          <input
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            placeholder="Find..."
+            className="w-48 rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs text-[var(--kali-text)] outline-none focus:border-[var(--kali-accent)]"
+          />
+          <input
+            value={replaceQuery}
+            onChange={(e) => setReplaceQuery(e.target.value)}
+            placeholder="Replace with..."
+            className="w-48 rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs text-[var(--kali-text)] outline-none focus:border-[var(--kali-accent)]"
+          />
+          <button
+            type="button"
+            onClick={handleReplaceAll}
+            className="rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text)] hover:bg-[var(--kali-surface-hover)]"
+          >
+            Replace All
+          </button>
+          <span className="font-mono text-xs text-[var(--kali-text-muted)]">
+            {findQuery ? `${matchCount} match${matchCount === 1 ? '' : 'es'}` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFindOpen(false)}
+            className="ml-auto rounded p-1 text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Editor Surface */}
+      {activeTab ? (
+        <>
+          <div className="flex min-h-0 flex-1 overflow-auto font-mono text-xs leading-5">
+            <div className="select-none border-r border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-3 py-3 text-right text-[var(--kali-text-faint)]">
+              {lines.map((_, i) => (
+                <div key={i}>{i + 1}</div>
+              ))}
+            </div>
+            <textarea
+              ref={textareaRef}
+              value={activeTab.content}
+              onChange={(e) => onChangeContent(activeTab.path, e.target.value)}
+              onClick={updateCursor}
+              onKeyUp={updateCursor}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                  e.preventDefault();
+                  void handleSave();
+                } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+                  e.preventDefault();
+                  setFindOpen(true);
+                }
+              }}
+              spellCheck={false}
+              className="min-h-full w-full flex-1 resize-none bg-[var(--kali-editor-bg)] p-3 font-mono text-xs leading-5 text-[var(--kali-text)] outline-none"
+            />
+          </div>
+          <div className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-4 text-[11px] text-[var(--kali-text-muted)]">
+            <span className="truncate font-mono">{activeTab.path}</span>
+            <span className="font-mono">
+              Ln {cursorInfo.line}, Col {cursorInfo.col} · {lines.length} lines
+              {isDirty ? ' · Unsaved' : ' · Saved'}
+            </span>
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+          <Terminal className="h-6 w-6 text-[var(--kali-text-faint)]" />
+          <p className="text-sm font-medium text-[var(--kali-text)]">No file open</p>
+          <p className="text-xs text-[var(--kali-text-muted)]">
+            Select a file from the left explorer or press Ctrl+K to quick-open.
+          </p>
+        </div>
+      )}
+    </main>
+  );
+}

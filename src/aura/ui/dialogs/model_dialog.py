@@ -14,6 +14,8 @@ from aura.integrations.kilo_config import (
     KiloConfigManager,
     default_global_config_path,
     default_project_config_path,
+    discover_rules,
+    inspect_effective_ollama,
 )
 from aura.integrations.ollama_runtime import OllamaRuntimeManager
 from aura.ui.qt import (
@@ -152,6 +154,11 @@ class ModelDialog(QDialog):
         self.kilo_config_label.setWordWrap(True)
         runtime_form.addRow("Kilo config", self.kilo_config_label)
 
+        self.kilo_ext_label = QLabel("")
+        self.kilo_ext_label.setObjectName("mutedLabel")
+        self.kilo_ext_label.setWordWrap(True)
+        runtime_form.addRow("Kilo Rules / MCP", self.kilo_ext_label)
+
         self.ollama_context = QSpinBox()
         self.ollama_context.setRange(2048, 262144)
         self.ollama_context.setSingleStep(1024)
@@ -289,7 +296,34 @@ class ModelDialog(QDialog):
         target = self._kilo_config_target()
         scope = "project" if self._project_root is not None else "global"
         exists = "exists" if target.exists() else "will be created"
-        self.kilo_config_label.setText(f"{scope}: {target} ({exists})")
+        effective_msg = ""
+        try:
+            eff = inspect_effective_ollama(
+                self._project_root,
+                expected_model=self.model_id.text().strip(),
+            )
+            eff_scope = eff.get("effective_scope") or "none"
+            ready = "ready" if eff.get("configured") else "unconfigured"
+            effective_msg = f" | Effective: {eff_scope} ({ready})"
+        except Exception:
+            pass
+        self.kilo_config_label.setText(f"{scope}: {target} ({exists}){effective_msg}")
+        if hasattr(self, "kilo_ext_label"):
+            try:
+                rules = discover_rules(self._project_root)
+                mcp_global = KiloConfigManager(default_global_config_path()).list_mcp_servers()
+                mcp_proj = (
+                    KiloConfigManager(default_project_config_path(self._project_root)).list_mcp_servers()
+                    if self._project_root is not None
+                    else {}
+                )
+                mcp_names = sorted({*mcp_global.keys(), *mcp_proj.keys()})
+                mcp_text = ", ".join(mcp_names[:4]) if mcp_names else "none"
+                if len(mcp_names) > 4:
+                    mcp_text += f" (+{len(mcp_names) - 4})"
+                self.kilo_ext_label.setText(f"{len(rules)} rule file(s) | MCP servers ({len(mcp_names)}): {mcp_text}")
+            except Exception:
+                self.kilo_ext_label.setText("Unavailable")
 
     def _test_kilo_ollama(self) -> None:
         model = self.model_id.text().strip() or "qwen2.5-coder:3b"
@@ -389,6 +423,8 @@ class ModelDialog(QDialog):
                 f"API reachable: {'yes' if st.api_reachable else 'no'}",
                 f"Models installed: {len(st.models)}",
             ]
+            if st.running_models:
+                parts.append(f"Loaded: {OllamaRuntimeManager.format_running_models(st.running_models)}")
             if st.error:
                 parts.append(f"Error: {st.error}")
             self.runtime_status.setText(" | ".join(parts))

@@ -5,7 +5,9 @@ controls. No silent installs or model downloads.
 """
 from __future__ import annotations
 
+import shlex
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,15 +19,28 @@ from aura.ai.tool_call_validation import validate_tool_call_sync
 from aura.core.compatibility import build_compatibility_report
 from aura.core.config import AppConfig
 from aura.core.hardware import detect_hardware
-from aura.integrations.kilo_config import KiloConfigManager, default_global_config_path, default_project_config_path
+from aura.integrations.kilo_config import (
+    KiloConfigManager,
+    default_global_config_path,
+    default_project_config_path,
+    discover_rules,
+    read_rule_file,
+    save_rule_file,
+)
 from aura.integrations.ollama_runtime import OllamaRuntimeManager
 from aura.ui.qt import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
     QFont,
+    QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -35,7 +50,9 @@ from aura.ui.qt import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     Qt,
+    QTimer,
     QVBoxLayout,
     QWidget,
     Signal,
@@ -56,6 +73,8 @@ def _now_iso() -> str:
 class LocalModelsPanel(QWidget):
     status_changed = Signal(str)
     model_selected = Signal(str)
+    base_url_changed = Signal(str)
+    models_discovered = Signal(object)
     _pull_progress = Signal(int, str)
     _pull_done = Signal(str, str, bool)  # name, error, cancelled
     _refresh_done = Signal(object, str)  # payload, error
@@ -125,6 +144,19 @@ class LocalModelsPanel(QWidget):
         self.kilo_config_label = QLabel("Kilo config: not checked")
         self.kilo_config_label.setWordWrap(True)
         status_layout.addWidget(self.kilo_config_label)
+
+        url_row = QHBoxLayout()
+        url_row.setSpacing(6)
+        url_row.addWidget(QLabel("Ollama URL"))
+        self.base_url_edit = QLineEdit(self._mgr.base_url)
+        self.base_url_edit.setPlaceholderText("http://127.0.0.1:11434")
+        url_row.addWidget(self.base_url_edit, 1)
+        self.apply_url_btn = QPushButton("Apply URL")
+        self.apply_url_btn.setObjectName("compactButton")
+        self.apply_url_btn.setProperty("secondary", True)
+        self.apply_url_btn.clicked.connect(self.apply_base_url)
+        url_row.addWidget(self.apply_url_btn)
+        status_layout.addLayout(url_row)
 
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -201,6 +233,31 @@ class LocalModelsPanel(QWidget):
         mrow.addStretch()
         models_layout.addLayout(mrow)
 
+        mrow2 = QHBoxLayout()
+        mrow2.setSpacing(6)
+        self.keep_alive_combo = QComboBox()
+        self.keep_alive_combo.addItem("5m", "5m")
+        self.keep_alive_combo.addItem("10m", "10m")
+        self.keep_alive_combo.addItem("30m", "30m")
+        self.keep_alive_combo.addItem("1h", "1h")
+        self.keep_alive_combo.addItem("Always (-1)", "-1")
+        self.keep_alive_combo.setCurrentIndex(1)
+        self.keep_alive_combo.setToolTip("Keep-alive duration when loading a model into Ollama memory")
+        self.copy_btn = QPushButton("Copy / Alias")
+        self.copy_btn.clicked.connect(self.copy_selected)
+        self.create_model_btn = QPushButton("Create / Modelfile")
+        self.create_model_btn.clicked.connect(self.create_custom_model)
+        self.embed_btn = QPushButton("Embed test")
+        self.embed_btn.clicked.connect(self.embed_test_selected)
+        mrow2.addWidget(QLabel("Keep-alive"))
+        mrow2.addWidget(self.keep_alive_combo)
+        for b in (self.copy_btn, self.create_model_btn, self.embed_btn):
+            b.setObjectName("compactButton")
+            b.setProperty("secondary", True)
+            mrow2.addWidget(b)
+        mrow2.addStretch()
+        models_layout.addLayout(mrow2)
+
         role_row = QHBoxLayout()
         role_row.setSpacing(8)
         self.role_combo = QComboBox()
@@ -272,6 +329,53 @@ class LocalModelsPanel(QWidget):
         rec_layout.addWidget(self.rec_list)
         layout.addWidget(rec_group)
 
+        kilo_ext_group = QGroupBox("Kilo Rules & MCP Servers")
+        kilo_ext_layout = QVBoxLayout(kilo_ext_group)
+        kilo_ext_layout.setSpacing(8)
+        self.kilo_rules_label = QLabel("Kilo rules: not checked")
+        self.kilo_rules_label.setObjectName("mutedLabel")
+        self.kilo_rules_label.setWordWrap(True)
+        kilo_ext_layout.addWidget(self.kilo_rules_label)
+        self.rules_list = QListWidget()
+        self.rules_list.setMinimumHeight(80)
+        self.rules_list.setMaximumHeight(120)
+        self.rules_list.itemDoubleClicked.connect(lambda _item: self.edit_selected_rule())
+        kilo_ext_layout.addWidget(self.rules_list)
+        rules_row = QHBoxLayout()
+        rules_row.setSpacing(6)
+        self.edit_rule_btn = QPushButton("View / Edit Rule")
+        self.edit_rule_btn.setObjectName("compactButton")
+        self.edit_rule_btn.setProperty("secondary", True)
+        self.edit_rule_btn.clicked.connect(self.edit_selected_rule)
+        self.new_rule_btn = QPushButton("New Rule File")
+        self.new_rule_btn.setObjectName("compactButton")
+        self.new_rule_btn.setProperty("secondary", True)
+        self.new_rule_btn.clicked.connect(self.create_rule_file)
+        rules_row.addWidget(self.edit_rule_btn)
+        rules_row.addWidget(self.new_rule_btn)
+        rules_row.addStretch()
+        kilo_ext_layout.addLayout(rules_row)
+
+        self.mcp_list = QListWidget()
+        self.mcp_list.setMinimumHeight(90)
+        self.mcp_list.setMaximumHeight(140)
+        kilo_ext_layout.addWidget(self.mcp_list)
+        mcp_row = QHBoxLayout()
+        mcp_row.setSpacing(6)
+        self.add_mcp_btn = QPushButton("Add MCP Server")
+        self.add_mcp_btn.setObjectName("compactButton")
+        self.add_mcp_btn.setProperty("secondary", True)
+        self.add_mcp_btn.clicked.connect(self.add_mcp_server)
+        self.remove_mcp_btn = QPushButton("Remove MCP Server")
+        self.remove_mcp_btn.setObjectName("compactButton")
+        self.remove_mcp_btn.setProperty("danger", True)
+        self.remove_mcp_btn.clicked.connect(self.remove_mcp_server)
+        mcp_row.addWidget(self.add_mcp_btn)
+        mcp_row.addWidget(self.remove_mcp_btn)
+        mcp_row.addStretch()
+        kilo_ext_layout.addLayout(mcp_row)
+        layout.addWidget(kilo_ext_group)
+
         self.log = QPlainTextEdit()
         self.log.setObjectName("outputLog")
         self.log.setReadOnly(True)
@@ -314,14 +418,22 @@ class LocalModelsPanel(QWidget):
             except Exception as exc:
                 payload["compat_error"] = str(exc)
             try:
-                global_cfg = KiloConfigManager(default_global_config_path()).inspect_local_ollama()
-                payload["kilo_global"] = global_cfg
+                global_mgr = KiloConfigManager(default_global_config_path())
+                payload["kilo_global"] = global_mgr.inspect_local_ollama()
+                global_mcp = global_mgr.list_mcp_servers()
+                project_mcp: dict[str, Any] = {}
                 if self._workspace_root:
-                    payload["kilo_project"] = KiloConfigManager(
-                        default_project_config_path(Path(self._workspace_root))
-                    ).inspect_local_ollama()
+                    proj_mgr = KiloConfigManager(default_project_config_path(Path(self._workspace_root)))
+                    payload["kilo_project"] = proj_mgr.inspect_local_ollama()
+                    project_mcp = proj_mgr.list_mcp_servers()
+                payload["kilo_mcp"] = {"global": global_mcp, "project": project_mcp}
             except Exception as exc:
                 payload["kilo_error"] = str(exc)
+            try:
+                root_path = Path(self._workspace_root) if self._workspace_root else None
+                payload["kilo_rules"] = discover_rules(root_path)
+            except Exception:
+                payload["kilo_rules"] = []
             try:
                 payload["hardware"] = detect_hardware()
             except Exception as exc:
@@ -345,6 +457,12 @@ class LocalModelsPanel(QWidget):
         self._render_status(st, payload)
         self._populate_models(st)
         self._render_hardware(payload)
+        model_names = [
+            str(m.get("name") or m.get("model") or "")
+            for m in (st.models or [])
+            if isinstance(m, dict) and (m.get("name") or m.get("model"))
+        ]
+        self.models_discovered.emit(model_names)
 
     def _render_status(self, st: Any, payload: dict | None = None) -> None:
         payload = payload or {}
@@ -364,16 +482,7 @@ class LocalModelsPanel(QWidget):
             parts.append(f"Error: {st.error}")
         self.status_label.setText(" | ".join(parts))
         running = st.running_models or []
-        if running:
-            names = []
-            for m in running:
-                if isinstance(m, dict):
-                    n = str(m.get('name') or m.get('model') or '')
-                    if n:
-                        names.append(n)
-            self.running_label.setText("Loaded models: " + (", ".join(names) if names else "reported but unnamed"))
-        else:
-            self.running_label.setText("Loaded models: none reported")
+        self.running_label.setText(f"Loaded models: {OllamaRuntimeManager.format_running_models(running)}")
         report = payload.get("compat")
         if report is not None:
             self.kilo_label.setText(
@@ -412,6 +521,7 @@ class LocalModelsPanel(QWidget):
             self.kilo_config_label.setText("Kilo config: " + " | ".join(parts))
         else:
             self.kilo_config_label.setText("Kilo config: not checked")
+        self._render_kilo_extensions(payload)
 
     def _populate_models(self, st: Any) -> None:
         self.models_list.clear()
@@ -648,7 +758,28 @@ class LocalModelsPanel(QWidget):
                 msg.append(f"Smoke detail: {cap.smoke_detail[:200]}")
             if cap.tool_call_detail:
                 msg.append(f"Tool detail: {cap.tool_call_detail[:200]}")
-            QMessageBox.information(self, "Model details", "\n".join(msg))
+            parameters = str(data.get("parameters") or "").strip()
+            template = str(data.get("template") or "").strip()
+            modelfile = str(data.get("modelfile") or "").strip()
+            if parameters:
+                msg.extend(["", "--- Parameters ---", parameters[:1200]])
+            if template:
+                msg.extend(["", "--- Template ---", template[:1200]])
+            if modelfile:
+                msg.extend(["", "--- Modelfile ---", modelfile[:1600]])
+
+            dlg = QDialog(self)
+            dlg.setWindowTitle(f"Model details — {name}")
+            dlg.resize(560, 460)
+            vlay = QVBoxLayout(dlg)
+            text_box = QPlainTextEdit()
+            text_box.setReadOnly(True)
+            text_box.setPlainText("\n".join(msg))
+            vlay.addWidget(text_box, 1)
+            btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+            btns.accepted.connect(dlg.accept)
+            vlay.addWidget(btns)
+            dlg.exec()
         except Exception as exc:
             QMessageBox.warning(self, "Inspect failed", str(exc))
 
@@ -837,9 +968,10 @@ class LocalModelsPanel(QWidget):
             )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        keep_alive = str(self.keep_alive_combo.currentData() or "10m") if hasattr(self, "keep_alive_combo") else "10m"
         try:
-            res = self._mgr.load_model(name)
-            self.log_line(f"Load {name}: {res}")
+            res = self._mgr.load_model(name, keep_alive=keep_alive)
+            self.log_line(f"Load {name} (keep_alive={keep_alive}): {res}")
             self.refresh()
         except Exception as exc:
             QMessageBox.warning(self, "Load failed", str(exc))
@@ -1031,6 +1163,20 @@ class LocalModelsPanel(QWidget):
     def set_workspace_root(self, path: str) -> None:
         self._workspace_root = str(path or "")
 
+    def set_base_url(self, base_url: str) -> None:
+        normalized = self._mgr.set_base_url(base_url)
+        if hasattr(self, "base_url_edit") and self.base_url_edit.text().strip() != normalized:
+            self.base_url_edit.setText(normalized)
+
+    def apply_base_url(self) -> None:
+        raw = self.base_url_edit.text().strip() if hasattr(self, "base_url_edit") else ""
+        normalized = self._mgr.set_base_url(raw)
+        if hasattr(self, "base_url_edit"):
+            self.base_url_edit.setText(normalized)
+        self.log_line(f"Ollama URL set to: {normalized}")
+        self.base_url_changed.emit(normalized)
+        self.refresh()
+
     def cancel_pull(self) -> None:
         if self._pulling:
             self._pull_cancel.set()
@@ -1058,3 +1204,377 @@ class LocalModelsPanel(QWidget):
             self.pull_status.setText(f"Download complete: {name}")
             self.log_line(f"Pull complete: {name}")
         self.refresh()
+
+    def copy_selected(self) -> None:
+        source = self._selected_model_name()
+        if not source:
+            QMessageBox.warning(self, "Copy model", "Select an installed Ollama model first.")
+            return
+        dest, ok = QInputDialog.getText(
+            self,
+            "Copy / Alias Model",
+            f"Create local alias or copy from '{source}':",
+            text=f"{source.split(':')[0]}:custom",
+        )
+        dest = dest.strip()
+        if not ok or not dest:
+            return
+        self.copy_btn.setEnabled(False)
+        self.log_line(f"Copying {source} -> {dest}...")
+
+        def worker() -> None:
+            err = ""
+            res: dict[str, Any] = {}
+            try:
+                res = self._mgr.copy_model(source, dest)
+            except Exception as exc:
+                err = str(exc)
+
+            def done() -> None:
+                self.copy_btn.setEnabled(True)
+                if err or res.get("error"):
+                    detail = err or str(res.get("error"))
+                    self.log_line(f"Copy failed: {detail}")
+                    QMessageBox.warning(self, "Copy failed", detail)
+                else:
+                    self.log_line(f"Copied model: {source} -> {dest}")
+                self.refresh()
+
+            try:
+                QTimer.singleShot(0, done)
+            except Exception:
+                done()
+
+        threading.Thread(target=worker, daemon=True, name="ollama-copy").start()
+
+    def create_custom_model(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Create Custom Ollama Model")
+        dlg.setMinimumWidth(460)
+        form = QFormLayout(dlg)
+        name_input = QLineEdit()
+        name_input.setPlaceholderText("e.g. kali-coder:7b")
+        base_input = QLineEdit(self._selected_model_name() or "qwen2.5-coder:7b")
+        system_input = QPlainTextEdit()
+        system_input.setPlaceholderText("Optional custom system prompt...")
+        system_input.setMaximumHeight(110)
+        temp_input = QDoubleSpinBox()
+        temp_input.setRange(0.0, 2.0)
+        temp_input.setSingleStep(0.1)
+        temp_input.setValue(0.2)
+        ctx_input = QSpinBox()
+        ctx_input.setRange(2048, 262144)
+        ctx_input.setSingleStep(1024)
+        ctx_input.setValue(32768)
+        form.addRow("New model tag", name_input)
+        form.addRow("Base model (FROM)", base_input)
+        form.addRow("System prompt", system_input)
+        form.addRow("Temperature", temp_input)
+        form.addRow("Context (num_ctx)", ctx_input)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        form.addRow(buttons)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_name = name_input.text().strip()
+        from_model = base_input.text().strip()
+        if not new_name or not from_model:
+            QMessageBox.warning(self, "Create model", "Both a new model tag and base model are required.")
+            return
+        system_prompt = system_input.toPlainText().strip()
+        params = {"temperature": float(temp_input.value()), "num_ctx": int(ctx_input.value())}
+        self.create_model_btn.setEnabled(False)
+        self.log_line(f"Creating custom model {new_name} from {from_model}...")
+
+        def worker() -> None:
+            err = ""
+            res: dict[str, Any] = {}
+            try:
+                res = self._mgr.create_model(
+                    new_name,
+                    from_model=from_model,
+                    system=system_prompt,
+                    parameters=params,
+                )
+            except Exception as exc:
+                err = str(exc)
+
+            def done() -> None:
+                self.create_model_btn.setEnabled(True)
+                if err or res.get("error"):
+                    detail = err or str(res.get("error"))
+                    self.log_line(f"Create model failed: {detail}")
+                    QMessageBox.warning(self, "Create model failed", detail)
+                else:
+                    self.log_line(f"Created model '{new_name}' from '{from_model}'.")
+                self.refresh()
+
+            try:
+                QTimer.singleShot(0, done)
+            except Exception:
+                done()
+
+        threading.Thread(target=worker, daemon=True, name="ollama-create").start()
+
+    def embed_test_selected(self) -> None:
+        name = self._selected_model_name()
+        if not name:
+            QMessageBox.warning(self, "Embed test", "Select a local model first.")
+            return
+        self.embed_btn.setEnabled(False)
+        self.log_line(f"Embedding test started: {name}")
+
+        def worker() -> None:
+            err = ""
+            res: dict[str, Any] = {}
+            t0 = time.monotonic()
+            try:
+                res = self._mgr.embed(name, "def hello(): return 'kali'")
+            except Exception as exc:
+                err = str(exc)
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+
+            def done() -> None:
+                self.embed_btn.setEnabled(True)
+                if err or res.get("error"):
+                    detail = err or str(res.get("error"))
+                    self.log_line(f"Embed test failed ({name}): {detail}")
+                    QMessageBox.warning(self, "Embed test failed", detail)
+                    return
+                vectors = res.get("embeddings") or []
+                dim = len(vectors[0]) if vectors and isinstance(vectors[0], list) else 0
+                summary = f"{len(vectors)} vector(s) x {dim} dims in {elapsed_ms} ms"
+                self.log_line(f"Embed test OK ({name}): {summary}")
+                QMessageBox.information(self, "Embed test OK", f"Model: {name}\nResult: {summary}")
+
+            try:
+                QTimer.singleShot(0, done)
+            except Exception:
+                done()
+
+        threading.Thread(target=worker, daemon=True, name="ollama-embed-test").start()
+
+    def _render_kilo_extensions(self, payload: dict[str, Any]) -> None:
+        rules = payload.get("kilo_rules") or []
+        if hasattr(self, "kilo_rules_label"):
+            if rules:
+                names = [f"{r.get('scope')}: {r.get('name')}" for r in rules[:6]]
+                extra = f" (+{len(rules) - 6} more)" if len(rules) > 6 else ""
+                self.kilo_rules_label.setText("Active Kilo/AGENTS rules: " + ", ".join(names) + extra)
+            else:
+                self.kilo_rules_label.setText("Active Kilo/AGENTS rules: none discovered")
+        if hasattr(self, "rules_list"):
+            self.rules_list.clear()
+            for r in rules:
+                if not isinstance(r, dict):
+                    continue
+                preview = str(r.get("preview") or "").strip()
+                label = f"[{r.get('scope', 'project')}] {r.get('name', 'rule')}"
+                if preview:
+                    label += f" — {preview[:64]}"
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, r)
+                self.rules_list.addItem(item)
+            if self.rules_list.count() == 0:
+                self.rules_list.addItem("No rule files (.kilorules, AGENTS.md, .kilocode/rules/*.md) found.")
+        if hasattr(self, "mcp_list"):
+            self.mcp_list.clear()
+            mcp_data = payload.get("kilo_mcp") or {}
+            count = 0
+            for scope in ("project", "global"):
+                servers = mcp_data.get(scope) or {}
+                if not isinstance(servers, dict):
+                    continue
+                for srv_name, srv_cfg in servers.items():
+                    if not isinstance(srv_cfg, dict):
+                        continue
+                    srv_type = str(srv_cfg.get("type") or ("remote" if srv_cfg.get("url") else "local"))
+                    target = (
+                        str(srv_cfg.get("url") or "")
+                        if srv_type == "remote"
+                        else " ".join(str(x) for x in (srv_cfg.get("command") or []))
+                    )
+                    enabled = "enabled" if srv_cfg.get("enabled", True) else "disabled"
+                    item = QListWidgetItem(f"[{scope}] {srv_name} ({srv_type}, {enabled}) — {target}")
+                    item.setData(Qt.ItemDataRole.UserRole, {"scope": scope, "name": srv_name, "config": srv_cfg})
+                    self.mcp_list.addItem(item)
+                    count += 1
+            if count == 0:
+                self.mcp_list.addItem("No MCP servers configured.")
+
+    def _resolve_kilo_target_path(self) -> Path | None:
+        target_kind = str(self.kilo_target_combo.currentData() or "global")
+        if target_kind == "project":
+            if not self._workspace_root:
+                QMessageBox.warning(self, "Kilo config", "Open a project first to modify a project Kilo config.")
+                return None
+            return default_project_config_path(Path(self._workspace_root))
+        return default_global_config_path()
+
+    def _confirm_jsonc_sidecar(self, cfg_path: Path) -> tuple[bool, bool]:
+        if cfg_path.exists() and cfg_path.suffix.lower() == ".jsonc":
+            answer = QMessageBox.warning(
+                self,
+                "Kilo config (JSONC)",
+                f"Existing JSONC config found at {cfg_path}.\n\n"
+                "Kali will NOT overwrite JSONC. It can write a JSON sidecar (kilo.json) next to it "
+                "and leave JSONC untouched.\n\nContinue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False, False
+            return True, True
+        return True, False
+
+    def add_mcp_server(self) -> None:
+        cfg_path = self._resolve_kilo_target_path()
+        if cfg_path is None:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Add Kilo MCP Server")
+        dlg.setMinimumWidth(440)
+        form = QFormLayout(dlg)
+        name_input = QLineEdit()
+        name_input.setPlaceholderText("e.g. filesystem or github")
+        type_combo = QComboBox()
+        type_combo.addItem("local (stdio command)", "local")
+        type_combo.addItem("remote (URL)", "remote")
+        cmd_input = QLineEdit()
+        cmd_input.setPlaceholderText("Command (e.g. npx) or https://... URL")
+        args_input = QLineEdit()
+        args_input.setPlaceholderText("Optional command args (e.g. -y @modelcontextprotocol/server-filesystem .)")
+        enabled_chk = QCheckBox("Enabled")
+        enabled_chk.setChecked(True)
+        form.addRow("Server name", name_input)
+        form.addRow("Transport", type_combo)
+        form.addRow("Command / URL", cmd_input)
+        form.addRow("Args", args_input)
+        form.addRow("", enabled_chk)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        form.addRow(buttons)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        srv_name = name_input.text().strip()
+        cmd_or_url = cmd_input.text().strip()
+        if not srv_name or not cmd_or_url:
+            QMessageBox.warning(self, "Add MCP Server", "Server name and command/URL are required.")
+            return
+        srv_type = str(type_combo.currentData() or "local")
+        if srv_type == "remote":
+            srv_cfg: dict[str, Any] = {"type": "remote", "url": cmd_or_url, "enabled": enabled_chk.isChecked()}
+        else:
+            extra_args = shlex.split(args_input.text().strip()) if args_input.text().strip() else []
+            srv_cfg = {"type": "local", "command": [cmd_or_url, *extra_args], "enabled": enabled_chk.isChecked()}
+        ok, sidecar = self._confirm_jsonc_sidecar(cfg_path)
+        if not ok:
+            return
+        try:
+            change = KiloConfigManager(cfg_path).upsert_mcp_server(
+                srv_name,
+                srv_cfg,
+                allow_sidecar_for_jsonc=sidecar,
+            )
+            self.log_line(f"MCP server '{srv_name}' saved to {change.path}")
+            self.refresh()
+        except Exception as exc:
+            QMessageBox.warning(self, "MCP update failed", str(exc))
+
+    def remove_mcp_server(self) -> None:
+        item = self.mcp_list.currentItem()
+        data = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if not isinstance(data, dict):
+            QMessageBox.information(self, "Remove MCP Server", "Select a configured MCP server first.")
+            return
+        srv_name = str(data.get("name") or "")
+        scope = str(data.get("scope") or "global")
+        if scope == "project" and self._workspace_root:
+            cfg_path = default_project_config_path(Path(self._workspace_root))
+        else:
+            cfg_path = default_global_config_path()
+        answer = QMessageBox.question(
+            self,
+            "Remove MCP Server",
+            f"Remove MCP server '{srv_name}' from {scope} Kilo config ({cfg_path})?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        ok, sidecar = self._confirm_jsonc_sidecar(cfg_path)
+        if not ok:
+            return
+        try:
+            change = KiloConfigManager(cfg_path).remove_mcp_server(
+                srv_name,
+                allow_sidecar_for_jsonc=sidecar,
+            )
+            self.log_line(f"Removed MCP server '{srv_name}' from {change.path}")
+            self.refresh()
+        except Exception as exc:
+            QMessageBox.warning(self, "Remove MCP Server failed", str(exc))
+
+    def edit_selected_rule(self) -> None:
+        item = self.rules_list.currentItem() if hasattr(self, "rules_list") else None
+        data = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if not isinstance(data, dict) or not data.get("path"):
+            QMessageBox.information(self, "Kilo Rule", "Select a discovered rule file first or create a new one.")
+            return
+        rule_path = Path(str(data["path"]))
+        self._open_rule_editor_dialog(rule_path, read_rule_file(rule_path))
+
+    def create_rule_file(self) -> None:
+        if not self._workspace_root:
+            QMessageBox.warning(self, "New Rule File", "Open a workspace folder first to create project rules.")
+            return
+        options = ["AGENTS.md", ".kilorules", ".kilocode/rules/project.md"]
+        chosen, ok = QInputDialog.getItem(
+            self,
+            "New Kilo Rule File",
+            "Choose rule file path (relative to project root):",
+            options,
+            0,
+            True,
+        )
+        chosen = chosen.strip()
+        if not ok or not chosen:
+            return
+        target = (Path(self._workspace_root) / chosen).resolve()
+        try:
+            target.relative_to(Path(self._workspace_root).resolve())
+        except ValueError:
+            QMessageBox.warning(self, "Invalid path", "Rule file must live inside the active project workspace.")
+            return
+        initial = read_rule_file(target) or f"# {target.name}\n\n- Follow repository coding style and test conventions.\n"
+        self._open_rule_editor_dialog(target, initial)
+
+    def _open_rule_editor_dialog(self, path: Path, content: str) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Rule Editor — {path.name}")
+        dlg.resize(560, 400)
+        lay = QVBoxLayout(dlg)
+        path_lbl = QLabel(str(path))
+        path_lbl.setObjectName("mutedLabel")
+        path_lbl.setWordWrap(True)
+        lay.addWidget(path_lbl)
+        editor = QPlainTextEdit()
+        editor.setPlainText(content)
+        font = QFont("JetBrains Mono", 9)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        editor.setFont(font)
+        lay.addWidget(editor, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            save_rule_file(path, editor.toPlainText())
+            self.log_line(f"Saved Kilo rule file: {path}")
+            self.refresh()
+        except OSError as exc:
+            QMessageBox.warning(self, "Save failed", str(exc))

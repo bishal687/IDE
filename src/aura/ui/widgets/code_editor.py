@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from aura.ui.qt import (
+    QAction,
     QColor,
     QFont,
     QHBoxLayout,
@@ -183,6 +184,26 @@ class CodeEditorWidget(QPlainTextEdit):
 
         super().keyPressEvent(event)
 
+    def contextMenuEvent(self, event):  # noqa: N802
+        menu = self.createStandardContextMenu()
+        parent_editor = self.parent()
+        if isinstance(parent_editor, CodeEditor):
+            menu.addSeparator()
+            ai_menu = menu.addMenu("Agent Actions")
+            actions = [
+                ("Explain with Agent", "explain"),
+                ("Review for Bugs", "review"),
+                ("Refactor Code", "refactor"),
+                ("Generate Docstrings", "docs"),
+            ]
+            for label, action_id in actions:
+                act = QAction(label, menu)
+                act.triggered.connect(
+                    lambda _checked=False, aid=action_id, ed=parent_editor: ed._emit_ai_action(aid)
+                )
+                ai_menu.addAction(act)
+        menu.exec(event.globalPos())
+
 
 class CodeEditor(QWidget):
     """Tab content widget: text area + optional find bar."""
@@ -190,6 +211,7 @@ class CodeEditor(QWidget):
     text_changed = Signal()
     cursor_position_changed = Signal(int, int)
     save_requested = Signal()
+    ai_action_requested = Signal(str, str, str)  # action, file_path, code
 
     def __init__(
         self,
@@ -426,3 +448,15 @@ class CodeEditor(QWidget):
     def _emit_cursor(self) -> None:
         cursor = self.editor.textCursor()
         self.cursor_position_changed.emit(cursor.blockNumber() + 1, cursor.positionInBlock() + 1)
+
+    def selected_or_all_text(self) -> str:
+        cursor = self.editor.textCursor()
+        if cursor.hasSelection():
+            return cursor.selectedText().replace("\u2029", "\n")
+        return self.editor.toPlainText()
+
+    def _emit_ai_action(self, action: str) -> None:
+        code = self.selected_or_all_text()
+        if not code.strip():
+            return
+        self.ai_action_requested.emit(action, str(self.path or ""), code)

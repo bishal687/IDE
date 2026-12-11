@@ -46,7 +46,16 @@ _DEBUG_PROMPT = (
 )
 
 
-_READ_TOOLS = {"list_files", "get_file_info", "read_file", "search_files", "search_code", "get_workspace_info"}
+_READ_TOOLS = {
+    "list_files",
+    "get_file_info",
+    "read_file",
+    "search_files",
+    "search_code",
+    "get_workspace_info",
+    "git_status",
+    "git_diff",
+}
 
 MODES: dict[str, AgentMode] = {
     "code": AgentMode(
@@ -80,3 +89,61 @@ MODES: dict[str, AgentMode] = {
 
 def get_mode(name: str) -> AgentMode:
     return MODES.get(name, MODES["code"])
+
+
+_ARCHITECT_PROMPT = (
+    "You are AURA Agent in ARCHITECT role. "
+    "Analyze system boundaries, data flow, dependencies, and edge cases. "
+    "Output a clear architecture brief, affected modules, and verification strategy without editing files."
+)
+
+_ORCHESTRATOR_PROMPT = (
+    "You are AURA Agent in ORCHESTRATOR role. "
+    "Decompose complex multi-file goals into small verifiable milestones, execute each carefully, "
+    "check diagnostics after edits, and summarize every changed file and verification outcome."
+)
+
+_REVIEW_PROMPT = (
+    "You are a senior code reviewer. Inspect the provided code or diff for bugs, security issues, "
+    "edge cases, resource leaks, and missing tests. Group findings by severity (Critical, Warning, Suggestion) "
+    "with exact line or symbol references and concise fixes."
+)
+
+_DOCS_PROMPT = (
+    "You are a technical documentation engineer. Produce clear, accurate docstrings, usage examples, "
+    "or module documentation grounded strictly in the provided code without inventing APIs."
+)
+
+SPECIALIZED_ROLES: dict[str, AgentMode] = {
+    "architect": AgentMode(
+        name="architect",
+        label="Architect",
+        description="System design and read-only analysis",
+        system_prompt=_ARCHITECT_PROMPT,
+        allowed_tools=_READ_TOOLS,
+    ),
+    "orchestrator": AgentMode(
+        name="orchestrator",
+        label="Orchestrator",
+        description="Break complex work into verified milestones",
+        system_prompt=_ORCHESTRATOR_PROMPT,
+    ),
+    "review": AgentMode(
+        name="review",
+        label="Code Review",
+        description="Audit code and diffs for bugs and risks",
+        system_prompt=_REVIEW_PROMPT,
+        allowed_tools=_READ_TOOLS,
+    ),
+    "docs": AgentMode(
+        name="docs",
+        label="Docs Writer",
+        description="Generate accurate docstrings and documentation",
+        system_prompt=_DOCS_PROMPT,
+        allowed_tools=_READ_TOOLS,
+    ),
+}
+
+
+def get_role_preset(name: str) -> AgentMode:
+    return SPECIALIZED_ROLES.get(name) or MODES.get(name, MODES["code"])

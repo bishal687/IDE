@@ -1,4 +1,4 @@
-﻿"""Ollama OpenAI-compatible endpoint adapter.
+"""Ollama OpenAI-compatible endpoint adapter.
 
 Kilo's local-Ollama integration and many coding-agent tool flows use the
 OpenAI-compatible `/v1` surface. This adapter keeps Kali's existing native
@@ -74,6 +74,8 @@ class OllamaOpenAICompatProvider:
         temperature: float = 0.2,
         tools: list[dict[str, Any]] | None = None,
         stream: bool = True,
+        options: dict[str, Any] | None = None,
+        keep_alive: str | int | None = None,
     ) -> AsyncIterator[StreamChunk]:
         payload: dict[str, Any] = {
             "model": model,
@@ -81,8 +83,11 @@ class OllamaOpenAICompatProvider:
             "temperature": temperature,
             "stream": stream,
         }
+        if options and isinstance(options.get("num_predict"), int) and options["num_predict"] > 0:
+            payload["max_tokens"] = options["num_predict"]
         if tools:
             payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         if stream:
             payload["stream_options"] = {"include_usage": True}
         url = f"{self.base_url}/chat/completions"
@@ -102,21 +107,50 @@ class OllamaOpenAICompatProvider:
                 return
             async with client.stream("POST", url, json=payload, headers=self._headers()) as r:
                 r.raise_for_status()
+                tool_calls_acc: dict[int, dict[str, Any]] = {}
+                last_evt: dict[str, Any] = {}
+                emitted_done = False
                 async for line in r.aiter_lines():
                     if not line or not line.startswith("data:"):
                         continue
                     raw = line[5:].strip()
                     if raw == "[DONE]":
-                        yield StreamChunk(done=True)
+                        if not emitted_done:
+                            ordered = [tool_calls_acc[k] for k in sorted(tool_calls_acc)]
+                            yield StreamChunk(done=True, tool_calls=ordered, raw=last_evt)
+                            emitted_done = True
                         return
                     try:
                         evt = json.loads(raw)
                     except Exception:
                         continue
+                    last_evt = evt
                     choice = (evt.get("choices") or [{}])[0]
                     delta_obj = choice.get("delta") or {}
                     delta = delta_obj.get("content") or ""
-                    tcs = delta_obj.get("tool_calls") or []
+                    for tc in delta_obj.get("tool_calls") or []:
+                        if not isinstance(tc, dict):
+                            continue
+                        idx = int(tc.get("index", len(tool_calls_acc)))
+                        acc = tool_calls_acc.setdefault(
+                            idx,
+                            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                        )
+                        if tc.get("id"):
+                            acc["id"] = str(tc["id"])
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            acc["function"]["name"] += str(fn["name"])
+                        if fn.get("arguments"):
+                            acc["function"]["arguments"] += str(fn["arguments"])
                     finish = choice.get("finish_reason")
-                    if delta or tcs or finish:
-                        yield StreamChunk(delta=delta, done=bool(finish), tool_calls=tcs, raw=evt)
+                    if delta:
+                        yield StreamChunk(delta=delta, done=False, raw=evt)
+                    if finish:
+                        ordered = [tool_calls_acc[k] for k in sorted(tool_calls_acc)]
+                        yield StreamChunk(done=True, tool_calls=ordered, raw=evt)
+                        emitted_done = True
+                if not emitted_done:
+                    ordered = [tool_calls_acc[k] for k in sorted(tool_calls_acc)]
+                    yield StreamChunk(done=True, tool_calls=ordered, raw=last_evt)
+
