@@ -473,6 +473,8 @@ class _ThoughtCard(QFrame):
 class _PlanCard(QFrame):
     """Live plan checklist updated from Kilo ACP PlanUpdate events."""
 
+    execute_requested = Signal()
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("planCard")
@@ -488,6 +490,11 @@ class _PlanCard(QFrame):
         self.count_label = QLabel("")
         self.count_label.setObjectName("taskMeta")
         head.addWidget(self.count_label)
+        self.exec_btn = QPushButton("Execute Plan")
+        self.exec_btn.setObjectName("codeBlockBtn")
+        self.exec_btn.setToolTip("Switch to Code mode and execute this plan step by step")
+        self.exec_btn.clicked.connect(self.execute_requested.emit)
+        head.addWidget(self.exec_btn)
         layout.addLayout(head)
 
         self.steps_layout = QVBoxLayout()
@@ -819,6 +826,9 @@ class ChatPanel(QWidget):
             runtime.storage,
         )
         self._kilo_task_id = ""
+        self._last_submitted_raw = ""
+        self._last_submitted_full = ""
+        self._hybrid_fallback_attempted = False
         self._build_ui()
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -866,6 +876,14 @@ class ChatPanel(QWidget):
         self._action_runtime.triggered.connect(lambda: self._set_agent("runtime"))
 
         self._agent_menu.addSeparator()
+
+        # Hybrid Auto-Fallback toggle (Ollama <-> Kilo CLI)
+        self._action_hybrid_fallback = self._agent_menu.addAction("Hybrid Auto-Fallback (Ollama ↔ Kilo)")
+        self._action_hybrid_fallback.setCheckable(True)
+        self._action_hybrid_fallback.setChecked(True)
+        self._action_hybrid_fallback.setToolTip(
+            "Automatically fall back between Local Ollama (KALI Runtime) and Kilo CLI if the active engine cannot respond."
+        )
 
         # Auto-approve toggle
         self._action_auto_approve = self._agent_menu.addAction("Auto-approve permissions")
@@ -1039,6 +1057,7 @@ class ChatPanel(QWidget):
 
         self.plan_card = _PlanCard()
         self.plan_card.setVisible(False)
+        self.plan_card.execute_requested.connect(self._execute_active_plan)
         layout.addWidget(self.plan_card)
 
         # ── Message feed ──────────────────────────────────────────────
@@ -2549,6 +2568,24 @@ class ChatPanel(QWidget):
         self.approval_card.setVisible(False)
         self.send_btn.setEnabled(True)
         self.cancel_btn.setEnabled(False)
+        if (
+            self._action_hybrid_fallback.isChecked()
+            and not self._hybrid_fallback_attempted
+            and not self._cancel_requested
+            and not self._stream_buffer.strip()
+            and self._configured_local_runtime()
+            and self._last_submitted_raw
+        ):
+            self._hybrid_fallback_attempted = True
+            self._kilo_worker = None
+            self._set_agent("runtime")
+            self._set_status("Hybrid fallback → Ollama")
+            self._append_html(
+                f"<i style='color:{self._tokens['warning']}'>"
+                f"Kilo failed ({_esc(err[:140])}); falling back to KALI Runtime (Ollama)...</i><br>"
+            )
+            self._start_runtime_task(self._last_submitted_raw, self._last_submitted_full or self._last_submitted_raw)
+            return
         self._set_status("Kilo error")
         self._append_html(f"<pre>[error] {_esc(err)}</pre>")
         self._finish_task("Failed", err[:200])
@@ -2646,21 +2683,110 @@ class ChatPanel(QWidget):
         self._shutdown_kilo_client()
         super().closeEvent(event)
 
+    def _execute_active_plan(self) -> None:
+        if self.is_running():
+            return
+        self.mode_combo.setCurrentText("Code")
+        self.set_prefilled_prompt(
+            "Implement the plan above step by step and verify your edits.",
+            auto_send=True,
+        )
+
+    def _handle_slash_command(self, raw_text: str) -> bool:
+        parts = raw_text.strip().split(None, 1)
+        cmd = parts[0].lower()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        if cmd in {"/kilo"}:
+            self.input.clear()
+            self._set_agent("kilo")
+            self._set_status("Switched to Kilo CLI")
+            return True
+        if cmd in {"/ollama", "/runtime"}:
+            self.input.clear()
+            self._set_agent("runtime")
+            self._set_status("Switched to KALI Runtime (Ollama)")
+            return True
+        if cmd == "/hybrid":
+            self.input.clear()
+            new_state = not self._action_hybrid_fallback.isChecked()
+            self._action_hybrid_fallback.setChecked(new_state)
+            self._set_status(f"Hybrid fallback {'enabled' if new_state else 'disabled'}")
+            return True
+        if cmd in {"/code", "/plan", "/ask", "/debug"}:
+            label = cmd[1:].capitalize()
+            self.mode_combo.setCurrentText(label)
+            if arg:
+                self.input.setPlainText(arg)
+                return False
+            self.input.clear()
+            self._set_status(f"Mode: {label}")
+            return True
+        if cmd == "/review":
+            idx = self.role_combo.findData("review")
+            if idx >= 0:
+                self.role_combo.setCurrentIndex(idx)
+            self.mode_combo.setCurrentText("Ask")
+            self.context_requested.emit("git_diff")
+            self.input.setPlainText(arg or "Review the current uncommitted Git diff by severity.")
+            return False
+        if cmd == "/diff":
+            self.input.clear()
+            self.context_requested.emit("git_diff")
+            return True
+        if cmd == "/context":
+            self.input.clear()
+            self.context_requested.emit("workspace")
+            return True
+        if cmd == "/enhance":
+            if arg:
+                self.input.setPlainText(arg)
+            self._enhance_current_prompt()
+            return True
+        if cmd in {"/new", "/clear"}:
+            self.input.clear()
+            self.clear_chat()
+            return True
+        if cmd == "/fork":
+            self.input.clear()
+            self.fork_local_session()
+            return True
+        if cmd == "/help":
+            self.input.clear()
+            self._add_bubble(
+                "System",
+                "Slash commands: /kilo, /ollama, /hybrid, /code, /plan, /ask, /debug, /review, /diff, /context, /enhance, /new, /fork",
+                kind="tool",
+            )
+            return True
+        return False
+
     def send_message(self) -> None:
         raw_text = self.input.toPlainText().strip()
         if not raw_text or self._thread is not None or self._kilo_worker is not None:
             return
+        if raw_text.startswith("/"):
+            if self._handle_slash_command(raw_text):
+                return
+            raw_text = self.input.toPlainText().strip()
+            if not raw_text:
+                return
         full_prompt = self._compose_prompt_with_attachments(raw_text)
         self._attached_contexts.clear()
         self._rebuild_context_bar()
+        self._last_submitted_raw = raw_text
+        self._last_submitted_full = full_prompt
+        self._hybrid_fallback_attempted = False
 
         if self.agent_combo.currentData() == "kilo":
             self._send_kilo(raw_text, full_prompt=full_prompt)
             return
+        self._start_runtime_task(raw_text, full_prompt)
+
+    def _start_runtime_task(self, raw_text: str, full_prompt: str) -> None:
         # Soft warning for local models not validated for tool calling.
         try:
             cfg = getattr(getattr(self.runtime, "model_manager", None), "config", None)
-            ai = getattr(config := cfg, "ai", None)
+            ai = getattr(cfg, "ai", None)
             provider = str(getattr(ai, "provider", "") or "").lower()
             model = str(getattr(ai, "model_name", "") or getattr(ai, "model_path", "") or "").strip()
             if provider in {"ollama", "ollama_v1"} and model:
@@ -2943,6 +3069,29 @@ class ChatPanel(QWidget):
 
     @Slot(str)
     def _on_failed(self, err: str) -> None:
+        if (
+            self._action_hybrid_fallback.isChecked()
+            and not self._hybrid_fallback_attempted
+            and not self._cancel_requested
+            and not self._stream_buffer.strip()
+            and self._last_submitted_raw
+        ):
+            self._hybrid_fallback_attempted = True
+            self._thread = None
+            self._worker = None
+            self.send_btn.setEnabled(True)
+            self.cancel_btn.setEnabled(False)
+            self._set_agent("kilo")
+            self._set_status("Hybrid fallback → Kilo CLI")
+            self._append_html(
+                f"<i style='color:{self._tokens['warning']}'>"
+                f"Ollama runtime unavailable ({_esc(err[:140])}); falling back to Kilo CLI...</i><br>"
+            )
+            self._send_kilo(
+                self._last_submitted_raw,
+                full_prompt=self._last_submitted_full or self._last_submitted_raw,
+            )
+            return
         self._stream_buffer += f"\n[error] {err}\n"
         self._render_stream()
         self._set_status("Error")

@@ -307,6 +307,70 @@ def discover_rules(project_root: Path | None = None) -> list[dict[str, str]]:
     return found
 
 
+def discover_skills(project_root: Path | None = None) -> list[dict[str, str]]:
+    """Discover Kilo/AGENTS SKILL.md definitions from project and global config locations."""
+    found: list[dict[str, str]] = []
+    seen: set[Path] = set()
+
+    def _scan_dir(scope: str, skills_dir: Path) -> None:
+        if not skills_dir.is_dir():
+            return
+        for child in sorted(skills_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not child.is_dir():
+                continue
+            skill_md = child / "SKILL.md"
+            if not skill_md.is_file():
+                continue
+            try:
+                resolved = skill_md.resolve()
+            except OSError:
+                resolved = skill_md
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            try:
+                raw = skill_md.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                raw = ""
+            name = child.name
+            description = ""
+            lines = raw.splitlines()
+            if lines and lines[0].strip() == "---":
+                for ln in lines[1:40]:
+                    stripped = ln.strip()
+                    if stripped == "---":
+                        break
+                    if stripped.startswith("name:"):
+                        val = stripped[5:].strip().strip("\"'")
+                        if val:
+                            name = val
+                    elif stripped.startswith("description:"):
+                        val = stripped[12:].strip().strip("\"'")
+                        if val:
+                            description = val
+            if not description:
+                for ln in lines:
+                    s = ln.strip()
+                    if s and not s.startswith("---") and not s.startswith("#"):
+                        description = s[:140]
+                        break
+            found.append(
+                {
+                    "scope": scope,
+                    "name": name,
+                    "description": description[:160],
+                    "path": str(skill_md),
+                }
+            )
+
+    if project_root is not None:
+        _scan_dir("project", project_root / ".kilocode" / "skills")
+        _scan_dir("project", project_root / ".agents" / "skills")
+
+    _scan_dir("global", Path.home() / ".config" / "kilo" / "skills")
+    return found
+
+
 def read_rule_file(path: Path) -> str:
     """Safely read a Kilo/AGENTS rule file."""
     if not path.is_file():

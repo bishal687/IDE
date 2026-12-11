@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
-import { Save, Search, Terminal, X } from 'lucide-react';
-import type { AgentRole, OpenTab } from '../types/ide';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Hash, Save, Search, Terminal, X } from 'lucide-react';
+import type { AgentRole, DiagnosticItem, OpenTab } from '../types/ide';
 import {
   inferLanguageFromPath,
   syntaxClassForKind,
@@ -11,6 +11,8 @@ interface CodeEditorPaneProps {
   tabs: OpenTab[];
   activeTabPath: string | null;
   diffView: { title: string; content: string } | null;
+  diagnostics?: DiagnosticItem[];
+  jumpTarget?: { path: string; line: number; token: number } | null;
   onCloseDiff: () => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
@@ -28,6 +30,8 @@ export function CodeEditorPane({
   tabs,
   activeTabPath,
   diffView,
+  diagnostics = [],
+  jumpTarget,
   onCloseDiff,
   onSelectTab,
   onCloseTab,
@@ -38,6 +42,8 @@ export function CodeEditorPane({
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
+  const [gotoOpen, setGotoOpen] = useState(false);
+  const [gotoInput, setGotoInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [cursorInfo, setCursorInfo] = useState({ line: 1, col: 1 });
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -52,9 +58,60 @@ export function CodeEditorPane({
     [activeTab]
   );
 
+  const fileDiagnostics = useMemo(() => {
+    if (!activeTab || diagnostics.length === 0) return [];
+    return diagnostics.filter(
+      (d) => d.file === activeTab.path || activeTab.path.endsWith(`/${d.file}`) || d.file.endsWith(`/${activeTab.path}`)
+    );
+  }, [activeTab, diagnostics]);
+
+  const diagnosticLineSet = useMemo(() => {
+    const s = new Set<number>();
+    for (const d of fileDiagnostics) s.add(d.line);
+    return s;
+  }, [fileDiagnostics]);
+
+  const syncScroll = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    if (highlightPreRef.current) {
+      highlightPreRef.current.scrollTop = el.scrollTop;
+      highlightPreRef.current.scrollLeft = el.scrollLeft;
+    }
+    if (gutterRef.current) {
+      gutterRef.current.scrollTop = el.scrollTop;
+    }
+  }, []);
+
+  const jumpToLineNumber = useCallback(
+    (lineNum: number) => {
+      if (!activeTab) return;
+      const target = Math.max(1, Math.min(lines.length, lineNum));
+      let offset = 0;
+      for (let i = 0; i < target - 1; i++) {
+        offset += (lines[i]?.length ?? 0) + 1;
+      }
+      setCursorInfo({ line: target, col: 1 });
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(offset, offset);
+        const lineHeight = 20;
+        el.scrollTop = Math.max(0, (target - 4) * lineHeight);
+        syncScroll();
+      });
+    },
+    [activeTab, lines, syncScroll]
+  );
+
+  useEffect(() => {
+    if (!jumpTarget || !activeTab || activeTab.path !== jumpTarget.path) return;
+    jumpToLineNumber(jumpTarget.line);
+  }, [jumpTarget, activeTab, jumpToLineNumber]);
+
   const highlightedLines = useMemo(() => {
     if (!activeTab) return [];
-    // Cap per-line tokenization for huge files to keep typing instantaneous
     const capped = lines.length > 2500 ? lines.slice(0, 2500) : lines;
     return capped.map((ln) => tokenizeCodeLine(ln, activeLang));
   }, [activeTab, lines, activeLang]);
@@ -84,18 +141,6 @@ export function CodeEditorPane({
     const before = el.value.slice(0, el.selectionStart);
     const split = before.split('\n');
     setCursorInfo({ line: split.length, col: split[split.length - 1].length + 1 });
-  };
-
-  const syncScroll = () => {
-    const el = textareaRef.current;
-    if (!el) return;
-    if (highlightPreRef.current) {
-      highlightPreRef.current.scrollTop = el.scrollTop;
-      highlightPreRef.current.scrollLeft = el.scrollLeft;
-    }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = el.scrollTop;
-    }
   };
 
   const handleReplaceAll = () => {
@@ -185,6 +230,14 @@ export function CodeEditorPane({
           <div className="flex items-center gap-1.5 pl-2 shrink-0">
             <button
               type="button"
+              onClick={() => setGotoOpen((v) => !v)}
+              title="Go to Line (Ctrl+G)"
+              className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] p-1.5 text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+            >
+              <Hash className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setFindOpen((v) => !v)}
               title="Find & Replace (Ctrl+F)"
               className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] p-1.5 text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
@@ -266,6 +319,82 @@ export function CodeEditorPane({
         )}
       </div>
 
+      {/* Breadcrumb bar */}
+      {activeTab && (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-bg)] px-3 text-[11px] font-mono text-[var(--kali-text-muted)]">
+          <div className="truncate">
+            {activeTab.path.split('/').map((part, idx, arr) => (
+              <span key={`${part}-${idx}`}>
+                <span className={idx === arr.length - 1 ? 'text-[var(--kali-text)]' : ''}>
+                  {part}
+                </span>
+                {idx < arr.length - 1 && (
+                  <span className="mx-1.5 text-[var(--kali-text-faint)]">/</span>
+                )}
+              </span>
+            ))}
+          </div>
+          {fileDiagnostics.length > 0 && (
+            <button
+              type="button"
+              onClick={() => jumpToLineNumber(fileDiagnostics[0].line)}
+              className="flex items-center gap-1 text-[var(--kali-warning)] hover:underline whitespace-nowrap shrink-0"
+            >
+              <AlertTriangle className="h-3 w-3" />
+              <span>{fileDiagnostics.length} diagnostic(s)</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Optional Go to Line bar */}
+      {gotoOpen && activeTab && (
+        <div className="flex items-center gap-2 border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-3 py-1.5">
+          <span className="text-xs text-[var(--kali-text-muted)]">Go to line:</span>
+          <input
+            autoFocus
+            type="number"
+            min={1}
+            max={lines.length}
+            value={gotoInput}
+            onChange={(e) => setGotoInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                const n = Number(gotoInput);
+                if (Number.isFinite(n) && n >= 1) {
+                  jumpToLineNumber(n);
+                  setGotoOpen(false);
+                }
+              } else if (e.key === 'Escape') {
+                setGotoOpen(false);
+              }
+            }}
+            placeholder={`1 - ${lines.length}`}
+            className="w-28 rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2 py-0.5 font-mono text-xs text-[var(--kali-text)] outline-none focus:border-[var(--kali-accent)]"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const n = Number(gotoInput);
+              if (Number.isFinite(n) && n >= 1) {
+                jumpToLineNumber(n);
+                setGotoOpen(false);
+              }
+            }}
+            className="rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2 py-0.5 text-xs text-[var(--kali-text)]"
+          >
+            Jump
+          </button>
+          <button
+            type="button"
+            onClick={() => setGotoOpen(false)}
+            className="ml-auto rounded p-1 text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Optional Find & Replace bar */}
       {findOpen && activeTab && (
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-3 py-2">
@@ -301,6 +430,35 @@ export function CodeEditorPane({
         </div>
       )}
 
+      {/* Diagnostics Strip for Active File */}
+      {activeTab && fileDiagnostics.length > 0 && (
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--kali-border)] bg-[var(--kali-warning)]/10 px-3 py-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => jumpToLineNumber(fileDiagnostics[0].line)}
+            className="min-w-0 flex-1 truncate text-left font-mono text-[11px] text-[var(--kali-text)] hover:underline"
+          >
+            Ln {fileDiagnostics[0].line}:{fileDiagnostics[0].col ?? 1} — {fileDiagnostics[0].message}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onTriggerAgentAction(
+                `${activeTab.name} diagnostics`,
+                fileDiagnostics
+                  .map((d) => `${d.file}:${d.line}:${d.col ?? 1} [${d.code || d.severity}] ${d.message}`)
+                  .join('\n'),
+                `Fix the reported diagnostics in \`${activeTab.path}\` cleanly without breaking existing functionality.`,
+                'code'
+              )
+            }
+            className="shrink-0 rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--kali-text)] hover:border-[var(--kali-border-strong)]"
+          >
+            Fix with AI
+          </button>
+        </div>
+      )}
+
       {/* Editor Surface with synchronized syntax highlight overlay */}
       {activeTab ? (
         <>
@@ -309,18 +467,24 @@ export function CodeEditorPane({
               ref={gutterRef}
               className="w-12 shrink-0 select-none overflow-hidden border-r border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-2.5 py-3 text-right font-mono tabular-nums"
             >
-              {lines.map((_, i) => (
-                <div
-                  key={i}
-                  className={
-                    i + 1 === cursorInfo.line
-                      ? 'font-semibold text-[var(--kali-text)]'
-                      : 'text-[var(--kali-text-faint)]'
-                  }
-                >
-                  {i + 1}
-                </div>
-              ))}
+              {lines.map((_, i) => {
+                const lnNum = i + 1;
+                const hasDiag = diagnosticLineSet.has(lnNum);
+                return (
+                  <div
+                    key={i}
+                    className={
+                      hasDiag
+                        ? 'font-semibold text-[var(--kali-error)]'
+                        : lnNum === cursorInfo.line
+                        ? 'font-semibold text-[var(--kali-text)]'
+                        : 'text-[var(--kali-text-faint)]'
+                    }
+                  >
+                    {lnNum}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="relative min-w-0 flex-1 overflow-hidden">
@@ -373,6 +537,9 @@ export function CodeEditorPane({
                   } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
                     e.preventDefault();
                     setFindOpen(true);
+                  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'g') {
+                    e.preventDefault();
+                    setGotoOpen(true);
                   } else if (e.key === 'Tab' && !e.shiftKey) {
                     e.preventDefault();
                     const el = e.currentTarget;

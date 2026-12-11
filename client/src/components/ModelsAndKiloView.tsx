@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
+  Activity,
+  BookOpen,
   CheckCircle2,
   Cpu,
   Download,
@@ -10,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  Shield,
   ShieldAlert,
   Sparkles,
   Square,
@@ -19,12 +22,15 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  AuditLogEntry,
   CatalogModelProfile,
   HardwareSnapshot,
   KiloStatus,
+  ModelCapabilityReport,
   ModelRoleKey,
   OllamaStatus,
   RoleModelsMap,
+  ToolRegistryEntry,
   ToolValidationRecord,
 } from '../types/ide';
 import { formatBytes } from '../utils/markdown';
@@ -38,6 +44,11 @@ interface ModelsAndKiloViewProps {
   catalog: CatalogModelProfile[];
   toolValidations: Record<string, ToolValidationRecord>;
   onSaveToolValidation: (record: ToolValidationRecord) => void;
+  capabilityReports?: Record<string, ModelCapabilityReport>;
+  onSaveCapabilityReport?: (report: ModelCapabilityReport) => void;
+  toolRegistry?: ToolRegistryEntry[];
+  auditLogs?: AuditLogEntry[];
+  onRefreshGovernance?: () => Promise<void>;
   roleModels: RoleModelsMap;
   onChangeRoleModel: (role: ModelRoleKey, modelName: string) => void;
   activeChatModel: string;
@@ -62,6 +73,11 @@ export function ModelsAndKiloView({
   catalog,
   toolValidations,
   onSaveToolValidation,
+  capabilityReports = {},
+  onSaveCapabilityReport,
+  toolRegistry = [],
+  auditLogs = [],
+  onRefreshGovernance,
   roleModels,
   onChangeRoleModel,
   activeChatModel,
@@ -257,6 +273,39 @@ export function ModelsAndKiloView({
             : `${modelName} tool validation failed: ${rec.error || 'No tool_calls returned'}`,
         });
       }
+    } finally {
+      setBusyModelAction(null);
+    }
+  };
+
+  const handleCapabilityProbe = async (modelName: string) => {
+    setBusyModelAction(`cap:${modelName}`);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/ollama/capability-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: ollamaBaseUrl, model: modelName }),
+      });
+      const report = (await res.json()) as ModelCapabilityReport;
+      if (report && report.model && onSaveCapabilityReport) {
+        onSaveCapabilityReport(report);
+      }
+      const checks = [
+        report.basicChat,
+        report.streaming,
+        report.structuredOutput,
+        report.toolCalling,
+        report.toolContinuation,
+      ];
+      const passed = checks.filter(Boolean).length;
+      setFeedback({
+        kind: report.basicChat && !report.error ? 'ok' : 'err',
+        text: report.error
+          ? `${modelName} probe error: ${report.error}`
+          : `${modelName} capability probe: ${passed}/5 checks passed (${report.latencyMs}ms)`,
+      });
+      if (onRefreshGovernance) await onRefreshGovernance();
     } finally {
       setBusyModelAction(null);
     }
@@ -980,6 +1029,7 @@ export function ModelsAndKiloView({
                     const name = m.name || m.model || 'unknown';
                     const isSelected = effectiveModel === name;
                     const tv = toolValidations[name];
+                    const cap = capabilityReports[name];
                     return (
                       <div key={name} className="py-2.5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1033,6 +1083,15 @@ export function ModelsAndKiloView({
                             </button>
                             <button
                               type="button"
+                              disabled={busyModelAction === `cap:${name}`}
+                              onClick={() => void handleCapabilityProbe(name)}
+                              title="Run 5-point live capability matrix (Chat, Stream, JSON, Tool Call, Loop)"
+                              className="rounded border border-[var(--kali-border)] px-2 py-1 text-[11px] text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+                            >
+                              {busyModelAction === `cap:${name}` ? 'Probing...' : '5-Point Probe'}
+                            </button>
+                            <button
+                              type="button"
                               disabled={busyModelAction === `show:${name}`}
                               onClick={() => void handleInspectModel(name)}
                               className="rounded border border-[var(--kali-border)] px-2 py-1 text-[11px] text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
@@ -1069,6 +1128,33 @@ export function ModelsAndKiloView({
                             )}
                           </div>
                         </div>
+
+                        {cap && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-[var(--kali-border)] bg-[var(--kali-surface-alt)] px-2.5 py-1.5 font-mono text-[10px] tabular-nums text-[var(--kali-text-muted)]">
+                            {[
+                              { key: 'Chat', ok: cap.basicChat },
+                              { key: 'Stream', ok: cap.streaming },
+                              { key: 'JSON', ok: cap.structuredOutput },
+                              { key: 'Tool Call', ok: cap.toolCalling },
+                              { key: 'Tool Loop', ok: cap.toolContinuation },
+                            ].map((p) => (
+                              <span
+                                key={p.key}
+                                className={
+                                  p.ok
+                                    ? 'text-[var(--kali-success)]'
+                                    : 'text-[var(--kali-error)]'
+                                }
+                              >
+                                {p.key}: {p.ok ? 'Pass' : 'Fail'}
+                              </span>
+                            ))}
+                            <span>· {cap.latencyMs}ms</span>
+                            {cap.contextLength ? (
+                              <span>· {(cap.contextLength / 1024).toFixed(0)}k ctx</span>
+                            ) : null}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1419,6 +1505,43 @@ export function ModelsAndKiloView({
                 />
               </div>
             </div>
+
+            {/* Discovered Kilo Skills */}
+            <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <BookOpen className="h-4 w-4 text-[var(--kali-accent-soft)]" />
+                  <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
+                    Kilo Agent Skills
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+                  {kiloStatus?.skills?.length ?? 0} discovered
+                </span>
+              </div>
+              {kiloStatus?.skills && kiloStatus.skills.length > 0 ? (
+                <div className="divide-y divide-[var(--kali-border)]">
+                  {kiloStatus.skills.map((sk) => (
+                    <div key={sk.path} className="py-2 text-xs space-y-0.5">
+                      <div className="flex items-center justify-between gap-2 font-mono">
+                        <span className="font-semibold text-[var(--kali-text)]">{sk.name}</span>
+                        <span className="text-[11px] text-[var(--kali-text-faint)]">{sk.scope}</span>
+                      </div>
+                      {sk.description && (
+                        <div className="text-[11px] text-[var(--kali-text-muted)]">{sk.description}</div>
+                      )}
+                      <div className="truncate font-mono text-[10px] text-[var(--kali-text-faint)]">
+                        {sk.relPath}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--kali-text-faint)]">
+                  Place SKILL.md folders in `.kilocode/skills/`, `.agents/skills/`, or `~/.config/kilo/skills/`.
+                </p>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1503,6 +1626,102 @@ export function ModelsAndKiloView({
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+
+        {/* Agent Tool Registry & Security Audit Log */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Shield className="h-4 w-4 text-[var(--kali-accent-soft)]" />
+                <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
+                  Workspace Tool Registry
+                </h2>
+              </div>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+                {toolRegistry.length} tools
+              </span>
+            </div>
+            {toolRegistry.length > 0 ? (
+              <div className="divide-y divide-[var(--kali-border)]">
+                {toolRegistry.map((t) => (
+                  <div key={t.name} className="py-2 text-xs space-y-0.5">
+                    <div className="flex items-center justify-between gap-2 font-mono">
+                      <span className="font-semibold text-[var(--kali-text)]">{t.name}</span>
+                      <span
+                        className={
+                          t.scope === 'read'
+                            ? 'text-[11px] text-[var(--kali-success)]'
+                            : 'text-[11px] text-[var(--kali-warning)]'
+                        }
+                      >
+                        {t.scope}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--kali-text-muted)]">{t.description}</div>
+                    {t.requiredArgs.length > 0 && (
+                      <div className="font-mono text-[10px] text-[var(--kali-text-faint)]">
+                        Args: {t.requiredArgs.join(', ')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--kali-text-faint)]">Tool registry metadata loading...</p>
+            )}
+          </div>
+
+          <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-[var(--kali-accent-soft)]" />
+                <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
+                  Security & Execution Audit Log
+                </h2>
+              </div>
+              {onRefreshGovernance && (
+                <button
+                  type="button"
+                  onClick={() => void onRefreshGovernance()}
+                  className="flex items-center gap-1 rounded border border-[var(--kali-border)] px-2 py-0.5 text-[11px] text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Refresh</span>
+                </button>
+              )}
+            </div>
+            {auditLogs.length > 0 ? (
+              <div className="max-h-72 divide-y divide-[var(--kali-border)] overflow-y-auto">
+                {auditLogs.slice(0, 40).map((entry) => (
+                  <div key={entry.id} className="py-2 text-xs space-y-0.5">
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                      <span className="truncate font-semibold text-[var(--kali-text)]">
+                        {entry.action} · {entry.target}
+                      </span>
+                      <span
+                        className={
+                          entry.ok
+                            ? 'shrink-0 text-[var(--kali-success)]'
+                            : 'shrink-0 text-[var(--kali-error)]'
+                        }
+                      >
+                        {entry.ok ? 'ok' : 'blocked/fail'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--kali-text-faint)]">
+                      <span className="truncate">{entry.detail || '-'}</span>
+                      <span className="shrink-0 tabular-nums">{entry.timestamp.slice(11, 19)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--kali-text-faint)]">
+                No workspace file mutations, command checks, or capability probes logged yet.
+              </p>
+            )}
           </div>
         </div>
       </div>

@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   FileCode2,
+  Files,
   FolderTree,
   GitBranch,
   Layers,
@@ -18,19 +20,23 @@ import {
 import type {
   ChatMessage,
   ContextAttachment,
+  DiagnosticItem,
   KiloStatus,
   OpenTab,
   WorkspaceCommandResult,
   WorkspaceContextSummary,
 } from '../types/ide';
-import { formatBytes } from '../utils/markdown';
+import { estimateTokens, formatBytes } from '../utils/markdown';
 import { inferLanguageFromPath } from '../utils/syntax';
+import { redactSecrets } from '../utils/workspaceSecurity';
 
 interface ContextInspectorPaneProps {
   activeTab: OpenTab | null;
   attachments: ContextAttachment[];
   onAttachQuick: (kind: 'active_file' | 'git_diff' | 'tree' | 'kilo_rules') => Promise<void>;
   onAttachFile: (path: string) => Promise<void>;
+  onAttachOpenTabs?: () => void;
+  onAttachDiagnostics?: () => void;
   onRemoveAttachment: (id: string) => void;
   onClearAttachments: () => void;
   workspaceContext: WorkspaceContextSummary | null;
@@ -38,6 +44,10 @@ interface ContextInspectorPaneProps {
   onOpenFile: (path: string) => void;
   kiloStatus: KiloStatus | null;
   messages: ChatMessage[];
+  numCtx?: number;
+  diagnostics?: DiagnosticItem[];
+  onDiagnosticsUpdate?: (items: DiagnosticItem[], command: string) => void;
+  onJumpToDiagnostic?: (d: DiagnosticItem) => void;
   onOpenModelsView: () => void;
   onClose: () => void;
 }
@@ -58,6 +68,8 @@ export function ContextInspectorPane({
   attachments,
   onAttachQuick,
   onAttachFile,
+  onAttachOpenTabs,
+  onAttachDiagnostics,
   onRemoveAttachment,
   onClearAttachments,
   workspaceContext,
@@ -65,6 +77,10 @@ export function ContextInspectorPane({
   onOpenFile,
   kiloStatus,
   messages,
+  numCtx = 32768,
+  diagnostics = [],
+  onDiagnosticsUpdate,
+  onJumpToDiagnostic,
   onOpenModelsView,
   onClose,
 }: ContextInspectorPaneProps) {
@@ -76,18 +92,35 @@ export function ContextInspectorPane({
   const [checkResult, setCheckResult] = useState<WorkspaceCommandResult | null>(null);
 
   const attachmentTokens = useMemo(
-    () =>
-      attachments.reduce(
-        (sum, item) => sum + Math.max(1, Math.ceil(item.content.length / 4)),
-        0
-      ),
+    () => attachments.reduce((sum, item) => sum + estimateTokens(item.content), 0),
     [attachments]
+  );
+
+  const historyTokens = useMemo(
+    () => messages.reduce((sum, m) => sum + estimateTokens(m.content), 0),
+    [messages]
+  );
+
+  const totalBudgetTokens = attachmentTokens + historyTokens;
+  const budgetPct = Math.min(100, Math.round((totalBudgetTokens / Math.max(1, numCtx)) * 100));
+
+  const secretHits = useMemo(() => {
+    let count = 0;
+    for (const att of attachments) {
+      count += redactSecrets(att.content).redactedCount;
+    }
+    return count;
+  }, [attachments]);
+
+  const activeDiagnostics = useMemo(
+    () => (checkResult?.diagnostics && checkResult.diagnostics.length > 0 ? checkResult.diagnostics : diagnostics),
+    [checkResult, diagnostics]
   );
 
   const timelineEvents = useMemo(() => {
     const items: Array<{
       id: string;
-      kind: 'tool' | 'turn';
+      kind: 'tool' | 'turn' | 'lifecycle';
       title: string;
       detail: string;
       status: string;
@@ -98,6 +131,21 @@ export function ContextInspectorPane({
 
     for (const msg of messages) {
       if (msg.role === 'assistant') {
+        if (msg.events && msg.events.length > 0) {
+          for (const ev of msg.events) {
+            items.push({
+              id: ev.id,
+              kind: 'lifecycle',
+              title: ev.type,
+              detail: ev.detail || ev.type,
+              status:
+                ev.type.includes('failed') || ev.type.includes('cancelled')
+                  ? 'fail'
+                  : 'done',
+              timestamp: ev.timestamp.slice(11, 19),
+            });
+          }
+        }
         if (msg.tools && msg.tools.length > 0) {
           for (const t of msg.tools) {
             const pathArg =
@@ -131,7 +179,7 @@ export function ContextInspectorPane({
         }
       }
     }
-    return items.reverse().slice(0, 40);
+    return items.reverse().slice(0, 50);
   }, [messages]);
 
   const handleRunCheck = async (payload: { preset?: string; command?: string }, key: string) => {
@@ -144,6 +192,9 @@ export function ContextInspectorPane({
       });
       const data = (await res.json()) as WorkspaceCommandResult;
       setCheckResult(data);
+      if (onDiagnosticsUpdate) {
+        onDiagnosticsUpdate(data.diagnostics || [], data.command);
+      }
     } catch (err) {
       setCheckResult({
         ok: false,
@@ -152,6 +203,7 @@ export function ContextInspectorPane({
         durationMs: 0,
         stdout: '',
         stderr: err instanceof Error ? err.message : String(err),
+        diagnostics: [],
       });
     } finally {
       setRunningCheck(null);
@@ -162,12 +214,15 @@ export function ContextInspectorPane({
     <aside className="kali-panel-3d flex w-80 shrink-0 flex-col border-l border-[var(--kali-border)] bg-[var(--kali-sidebar)]">
       {/* Drawer Header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--kali-border)] px-3">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {(
             [
               { id: 'context', label: `Context${attachments.length ? ` (${attachments.length})` : ''}` },
               { id: 'timeline', label: 'Timeline' },
-              { id: 'checks', label: 'Checks' },
+              {
+                id: 'checks',
+                label: `Checks${activeDiagnostics.length ? ` (${activeDiagnostics.length})` : ''}`,
+              },
             ] as const
           ).map((item) => (
             <button
@@ -200,7 +255,7 @@ export function ContextInspectorPane({
           {/* Quick Attach Actions */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-display text-[11px] font-semibold uppercase tracking-wider text-[var(--kali-text-muted)]">
+              <span className="font-display text-[11px] font-semibold text-[var(--kali-text-muted)]">
                 Quick Attach
               </span>
               {attachments.length > 0 && (
@@ -246,7 +301,59 @@ export function ContextInspectorPane({
                 <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--kali-accent-soft)]" />
                 <span className="truncate">Kilo Rules</span>
               </button>
+              {onAttachOpenTabs && (
+                <button
+                  type="button"
+                  onClick={onAttachOpenTabs}
+                  className="flex items-center gap-1.5 rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1.5 text-left text-xs text-[var(--kali-text)] hover:border-[var(--kali-border-strong)]"
+                >
+                  <Files className="h-3.5 w-3.5 shrink-0 text-[var(--kali-accent-soft)]" />
+                  <span className="truncate">Open Tabs</span>
+                </button>
+              )}
+              {onAttachDiagnostics && (
+                <button
+                  type="button"
+                  onClick={onAttachDiagnostics}
+                  className="flex items-center gap-1.5 rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1.5 text-left text-xs text-[var(--kali-text)] hover:border-[var(--kali-border-strong)]"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--kali-warning)]" />
+                  <span className="truncate">Diagnostics</span>
+                </button>
+              )}
             </div>
+          </div>
+
+          {/* Context Token Budget & Secret Guard */}
+          <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[var(--kali-text)]">Context Window Budget</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+                ~{totalBudgetTokens.toLocaleString()} / {numCtx.toLocaleString()} ({budgetPct}%)
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded bg-[var(--kali-surface-alt)]">
+              <div
+                className={`h-full transition-all ${
+                  budgetPct >= 85
+                    ? 'bg-[var(--kali-error)]'
+                    : budgetPct >= 65
+                    ? 'bg-[var(--kali-warning)]'
+                    : 'bg-[var(--kali-accent)]'
+                }`}
+                style={{ width: `${budgetPct}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--kali-text-muted)]">
+              <span>Attachments: ~{attachmentTokens}</span>
+              <span>History: ~{historyTokens}</span>
+            </div>
+            {secretHits > 0 && (
+              <div className="flex items-center gap-1.5 border-t border-[var(--kali-border)] pt-2 text-[11px] text-[var(--kali-warning)]">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <span>{secretHits} secret/token pattern(s) detected; masked before cloud dispatch.</span>
+              </div>
+            )}
           </div>
 
           {/* Attached Context Stack */}
@@ -261,12 +368,12 @@ export function ContextInspectorPane({
             </div>
             {attachments.length === 0 ? (
               <div className="px-3 py-3 text-xs text-[var(--kali-text-faint)]">
-                No manual context attached. Use Quick Attach above or the paperclip button on any file in the explorer.
+                No manual context attached. Use Quick Attach above, drag files from Explorer, or use the paperclip icon.
               </div>
             ) : (
               <div className="divide-y divide-[var(--kali-border)]">
                 {attachments.map((att) => {
-                  const estTokens = Math.max(1, Math.ceil(att.content.length / 4));
+                  const estTokens = estimateTokens(att.content);
                   return (
                     <div
                       key={att.id}
@@ -353,15 +460,15 @@ export function ContextInspectorPane({
               <div className="space-y-2.5 text-xs">
                 <div className="grid grid-cols-3 gap-2 border-y border-[var(--kali-border)] py-2 font-mono tabular-nums">
                   <div>
-                    <div className="text-[10px] text-[var(--kali-text-faint)]">FILES</div>
+                    <div className="text-[10px] text-[var(--kali-text-faint)]">Files</div>
                     <div className="font-semibold text-[var(--kali-text)]">{workspaceContext.fileCount}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-[var(--kali-text-faint)]">DIRS</div>
+                    <div className="text-[10px] text-[var(--kali-text-faint)]">Dirs</div>
                     <div className="font-semibold text-[var(--kali-text)]">{workspaceContext.dirCount}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-[var(--kali-text-faint)]">SIZE</div>
+                    <div className="text-[10px] text-[var(--kali-text-faint)]">Size</div>
                     <div className="font-semibold text-[var(--kali-text)]">
                       {formatBytes(workspaceContext.totalBytes)}
                     </div>
@@ -419,10 +526,10 @@ export function ContextInspectorPane({
       {/* TIMELINE & RULES TAB */}
       {tab === 'timeline' && (
         <div className="flex-1 space-y-4 overflow-y-auto p-3">
-          {/* Active Rules & MCP Summary */}
+          {/* Active Rules, Skills & MCP Summary */}
           <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[var(--kali-text)]">Kilo Guardrails & MCP</span>
+              <span className="text-xs font-semibold text-[var(--kali-text)]">Kilo Guardrails & Skills</span>
               <button
                 type="button"
                 onClick={onOpenModelsView}
@@ -432,7 +539,8 @@ export function ContextInspectorPane({
               </button>
             </div>
             <div className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
-              {kiloStatus?.rules?.length ?? 0} rule file(s) · {kiloStatus?.mcpServers?.length ?? 0} MCP server(s)
+              {kiloStatus?.rules?.length ?? 0} rule file(s) · {kiloStatus?.skills?.length ?? 0} skill(s) ·{' '}
+              {kiloStatus?.mcpServers?.length ?? 0} MCP server(s)
             </div>
             {kiloStatus?.rules && kiloStatus.rules.length > 0 && (
               <div className="space-y-1 border-t border-[var(--kali-border)] pt-2">
@@ -449,6 +557,21 @@ export function ContextInspectorPane({
                 ))}
               </div>
             )}
+            {kiloStatus?.skills && kiloStatus.skills.length > 0 && (
+              <div className="space-y-1 border-t border-[var(--kali-border)] pt-2">
+                {kiloStatus.skills.map((sk) => (
+                  <button
+                    key={sk.path}
+                    type="button"
+                    onClick={() => onOpenFile(sk.relPath)}
+                    className="flex w-full items-center justify-between gap-2 text-left font-mono text-[11px] hover:underline"
+                  >
+                    <span className="truncate text-[var(--kali-text)]">{sk.name}</span>
+                    <span className="shrink-0 text-[var(--kali-text-faint)]">{sk.scope}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Live Execution Timeline */}
@@ -461,7 +584,7 @@ export function ContextInspectorPane({
             </div>
             {timelineEvents.length === 0 ? (
               <div className="px-3 py-4 text-xs text-[var(--kali-text-faint)]">
-                Tool calls, file edits, and model latency metrics from this session appear here in real time.
+                Unified request events, tool calls, file edits, and model latency metrics appear here in real time.
               </div>
             ) : (
               <div className="divide-y divide-[var(--kali-border)]">
@@ -507,7 +630,7 @@ export function ContextInspectorPane({
       {tab === 'checks' && (
         <div className="flex-1 space-y-3 overflow-y-auto p-3">
           <div className="space-y-1.5">
-            <div className="font-display text-[11px] font-semibold uppercase tracking-wider text-[var(--kali-text-muted)]">
+            <div className="font-display text-[11px] font-semibold text-[var(--kali-text-muted)]">
               Verification Presets
             </div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -535,7 +658,7 @@ export function ContextInspectorPane({
           </div>
 
           <div className="space-y-1.5">
-            <div className="font-display text-[11px] font-semibold uppercase tracking-wider text-[var(--kali-text-muted)]">
+            <div className="font-display text-[11px] font-semibold text-[var(--kali-text-muted)]">
               Allowlisted Command
             </div>
             <div className="flex gap-1.5">
@@ -563,6 +686,48 @@ export function ContextInspectorPane({
               Allowed binaries: npm, npx, node, python3, pytest, git, ls, wc.
             </p>
           </div>
+
+          {activeDiagnostics.length > 0 && (
+            <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)]">
+              <div className="flex items-center justify-between border-b border-[var(--kali-border)] px-3 py-2 text-xs">
+                <span className="font-semibold text-[var(--kali-text)]">Parsed Diagnostics</span>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--kali-warning)]">
+                  {activeDiagnostics.length} issue(s)
+                </span>
+              </div>
+              <div className="max-h-48 divide-y divide-[var(--kali-border)] overflow-y-auto">
+                {activeDiagnostics.map((d, idx) => (
+                  <button
+                    key={`${d.file}-${d.line}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      if (onJumpToDiagnostic) onJumpToDiagnostic(d);
+                      else onOpenFile(d.file);
+                    }}
+                    className="block w-full px-3 py-2 text-left hover:bg-[var(--kali-surface-alt)]"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                      <span className="truncate text-[var(--kali-accent-soft)]">
+                        {d.file}:{d.line}:{d.col ?? 1}
+                      </span>
+                      <span
+                        className={
+                          d.severity === 'error'
+                            ? 'text-[var(--kali-error)]'
+                            : 'text-[var(--kali-warning)]'
+                        }
+                      >
+                        {d.code || d.severity}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 line-clamp-2 text-[11px] text-[var(--kali-text-muted)]">
+                      {d.message}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {checkResult && (
             <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)]">

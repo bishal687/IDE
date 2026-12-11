@@ -5,6 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import {
+  isLocalEndpointUrl,
+  parseDiagnostics,
+  redactSecrets,
+} from './client/src/utils/workspaceSecurity.ts';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -12,6 +17,31 @@ const __dirname = path.dirname(__filename);
 const WORKSPACE_ROOT = path.resolve(__dirname);
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
+
+interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  action: string;
+  target: string;
+  ok: boolean;
+  detail: string;
+}
+
+const AUDIT_LOGS: AuditLogEntry[] = [];
+const ACTIVE_CHAT_REQUESTS = new Map<string, AbortController>();
+
+function recordAudit(action: string, target: string, ok: boolean, detail: string) {
+  const safeDetail = redactSecrets(detail).text.slice(0, 400);
+  AUDIT_LOGS.unshift({
+    id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toISOString(),
+    action,
+    target: redactSecrets(target).text.slice(0, 180),
+    ok,
+    detail: safeDetail,
+  });
+  if (AUDIT_LOGS.length > 200) AUDIT_LOGS.length = 200;
+}
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -328,6 +358,68 @@ async function discoverKiloRules(): Promise<
   return found;
 }
 
+async function discoverKiloSkills(): Promise<
+  Array<{ scope: 'project' | 'global'; name: string; description: string; path: string; relPath: string }>
+> {
+  const roots: Array<{ scope: 'project' | 'global'; dirPath: string }> = [
+    { scope: 'project', dirPath: path.join(WORKSPACE_ROOT, '.kilocode', 'skills') },
+    { scope: 'project', dirPath: path.join(WORKSPACE_ROOT, '.agents', 'skills') },
+    { scope: 'global', dirPath: path.join(os.homedir(), '.config', 'kilo', 'skills') },
+  ];
+  const skills: Array<{
+    scope: 'project' | 'global';
+    name: string;
+    description: string;
+    path: string;
+    relPath: string;
+  }> = [];
+  const seen = new Set<string>();
+
+  for (const root of roots) {
+    try {
+      const entries = await fs.readdir(root.dirPath, { withFileTypes: true });
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (!entry.isDirectory()) continue;
+        const skillMd = path.join(root.dirPath, entry.name, 'SKILL.md');
+        if (seen.has(skillMd)) continue;
+        try {
+          const raw = await fs.readFile(skillMd, 'utf-8');
+          seen.add(skillMd);
+          let name = entry.name;
+          let description = '';
+          const fmMatch = raw.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
+          if (fmMatch) {
+            const nameMatch = fmMatch[1].match(/^name:\s*(.+)$/m);
+            const descMatch = fmMatch[1].match(/^description:\s*(.+)$/m);
+            if (nameMatch) name = nameMatch[1].trim().replace(/^["']|["']$/g, '');
+            if (descMatch) description = descMatch[1].trim().replace(/^["']|["']$/g, '');
+          }
+          if (!description) {
+            description =
+              raw
+                .replace(/^---[\s\S]*?---/, '')
+                .split(/\r?\n/)
+                .find((l) => l.trim() && !l.trim().startsWith('#'))
+                ?.trim() || '';
+          }
+          skills.push({
+            scope: root.scope,
+            name,
+            description: description.slice(0, 180),
+            path: skillMd,
+            relPath: root.scope === 'project' ? toRelWorkspace(skillMd) : skillMd,
+          });
+        } catch {
+          // Skip directory without SKILL.md
+        }
+      }
+    } catch {
+      // Directory absent
+    }
+  }
+  return skills;
+}
+
 interface CatalogProfileSpec {
   id: string;
   label: string;
@@ -604,7 +696,7 @@ function buildCatalogWithFit(
   return list;
 }
 
-async function summarizeWorkspaceContext(rulesCount: number, mcpCount: number) {
+async function summarizeWorkspaceContext(rulesCount: number, mcpCount: number, skillsCount = 0) {
   let fileCount = 0;
   let dirCount = 0;
   let totalBytes = 0;
@@ -667,6 +759,7 @@ async function summarizeWorkspaceContext(rulesCount: number, mcpCount: number) {
     keyFiles: keyFiles.sort(),
     rulesCount,
     mcpCount,
+    skillsCount,
   };
 }
 
@@ -1208,7 +1301,9 @@ async function startServer() {
     try {
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, content, 'utf-8');
-      return res.json({ ok: true, path: toRelWorkspace(target), size: Buffer.byteLength(content, 'utf-8') });
+      const rel = toRelWorkspace(target);
+      recordAudit('workspace.save', rel, true, `Saved ${Buffer.byteLength(content, 'utf-8')} bytes`);
+      return res.json({ ok: true, path: rel, size: Buffer.byteLength(content, 'utf-8') });
     } catch (err) {
       return res.status(500).json({ error: String(err) });
     }
@@ -1228,9 +1323,59 @@ async function startServer() {
         await fs.mkdir(path.dirname(target), { recursive: true });
         await fs.writeFile(target, '', { encoding: 'utf-8', flag: 'wx' });
       }
-      return res.json({ ok: true, path: toRelWorkspace(target) });
+      const rel = toRelWorkspace(target);
+      recordAudit('workspace.create', rel, true, `Created ${type === 'dir' ? 'directory' : 'file'}`);
+      return res.json({ ok: true, path: rel });
     } catch (err) {
       return res.status(400).json({ error: String(err) });
+    }
+  });
+
+  app.post('/api/workspace/file/rename', async (req: Request, res: Response) => {
+    const rawFrom = typeof req.body?.from === 'string' ? req.body.from : req.body?.fromPath;
+    const rawTo = typeof req.body?.to === 'string' ? req.body.to : req.body?.toPath;
+    const fromRel = typeof rawFrom === 'string' ? rawFrom.trim() : '';
+    const toRel = typeof rawTo === 'string' ? rawTo.trim() : '';
+    if (!fromRel || !toRel) {
+      return res.status(400).json({ error: 'from and to paths are required' });
+    }
+    const fromAbs = resolveInsideWorkspace(fromRel);
+    const toAbs = resolveInsideWorkspace(toRel);
+    if (!fromAbs || !toAbs || fromAbs === WORKSPACE_ROOT || toAbs === WORKSPACE_ROOT) {
+      return res.status(403).json({ error: 'Forbidden path' });
+    }
+    try {
+      await fs.access(fromAbs);
+      await fs.mkdir(path.dirname(toAbs), { recursive: true });
+      await fs.rename(fromAbs, toAbs);
+      const nextRel = toRelWorkspace(toAbs);
+      recordAudit('workspace.rename', nextRel, true, `Renamed from ${fromRel}`);
+      return res.json({ ok: true, from: fromRel, to: nextRel });
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/workspace/file', async (req: Request, res: Response) => {
+    const rawPath =
+      typeof req.body?.path === 'string'
+        ? req.body.path.trim()
+        : typeof req.query.path === 'string'
+        ? req.query.path.trim()
+        : '';
+    if (!rawPath) {
+      return res.status(400).json({ error: 'path is required' });
+    }
+    const target = resolveInsideWorkspace(rawPath);
+    if (!target || target === WORKSPACE_ROOT) {
+      return res.status(403).json({ error: 'Forbidden path' });
+    }
+    try {
+      await fs.rm(target, { recursive: true, force: false });
+      recordAudit('workspace.delete', rawPath, true, 'Removed workspace entry');
+      return res.json({ ok: true, path: rawPath });
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }
   });
 
@@ -1248,6 +1393,9 @@ async function startServer() {
       }
       restored.push(snap.path);
     }
+    if (restored.length > 0) {
+      recordAudit('workspace.restore', restored.join(', '), true, `Restored ${restored.length} file(s)`);
+    }
     res.json({ ok: true, restored });
   });
 
@@ -1258,8 +1406,9 @@ async function startServer() {
   });
 
   app.get('/api/workspace/context', async (_req: Request, res: Response) => {
-    const [rules, globalPath, projectPath] = await Promise.all([
+    const [rules, skills, globalPath, projectPath] = await Promise.all([
       discoverKiloRules(),
+      discoverKiloSkills(),
       resolveKiloPath('global'),
       resolveKiloPath('project'),
     ]);
@@ -1273,7 +1422,7 @@ async function startServer() {
         mcpCount += Object.keys(d.mcp as Record<string, unknown>).length;
       }
     }
-    const summary = await summarizeWorkspaceContext(rules.length, mcpCount);
+    const summary = await summarizeWorkspaceContext(rules.length, mcpCount, skills.length);
     res.json(summary);
   });
 
@@ -1281,7 +1430,38 @@ async function startServer() {
     const preset = typeof req.body?.preset === 'string' ? req.body.preset.trim() : undefined;
     const command = typeof req.body?.command === 'string' ? req.body.command.trim() : undefined;
     const result = await executeSafeWorkspaceCheck({ preset, command });
-    res.status(result.exitCode === 2 ? 400 : 200).json(result);
+    const diagnostics = parseDiagnostics([result.stdout, result.stderr].filter(Boolean).join('\n'));
+    recordAudit(
+      'workspace.check',
+      result.command || preset || 'command',
+      result.ok,
+      `exit ${result.exitCode} (${result.durationMs}ms), ${diagnostics.length} diagnostic(s)`
+    );
+    res.status(result.exitCode === 2 ? 400 : 200).json({ ...result, diagnostics });
+  });
+
+  app.get('/api/tools/registry', (_req: Request, res: Response) => {
+    const tools = AGENT_TOOLS.map((t) => {
+      const fn = t.function;
+      const scope: 'read' | 'write' | 'verify' =
+        fn.name === 'write_file' || fn.name === 'edit_file'
+          ? 'write'
+          : fn.name === 'run_check'
+          ? 'verify'
+          : 'read';
+      const params = fn.parameters as { required?: string[] };
+      return {
+        name: fn.name,
+        scope,
+        description: fn.description,
+        requiredArgs: Array.isArray(params?.required) ? params.required : [],
+      };
+    });
+    res.json({ tools });
+  });
+
+  app.get('/api/audit/logs', (_req: Request, res: Response) => {
+    res.json({ logs: AUDIT_LOGS });
   });
 
   app.get('/api/system/hardware', async (_req: Request, res: Response) => {
@@ -1392,6 +1572,192 @@ async function startServer() {
         latencyMs: Date.now() - started,
         error: err instanceof Error ? err.message : String(err),
         checkedAt: new Date().toISOString(),
+      });
+    }
+  });
+
+  app.post('/api/ollama/capability-test', async (req: Request, res: Response) => {
+    const baseUrl = normalizeOllamaBase(req.body?.baseUrl);
+    const model = typeof req.body?.model === 'string' ? req.body.model.trim() : '';
+    if (!model) return res.status(400).json({ error: 'model is required' });
+
+    const started = Date.now();
+    let basicChat = false;
+    let streaming = false;
+    let structuredOutput = false;
+    let toolCalling = false;
+    let toolContinuation = false;
+    let contextLength: number | undefined;
+    let family: string | undefined;
+    let quantization: string | undefined;
+
+    try {
+      // Check metadata via /api/show
+      const showRes = await fetch(`${baseUrl}/api/show`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model }),
+        signal: AbortSignal.timeout(10000),
+      }).catch(() => null);
+      if (showRes && showRes.ok) {
+        const showJson = (await showRes.json()) as Record<string, unknown>;
+        const details = (showJson.details && typeof showJson.details === 'object'
+          ? showJson.details
+          : {}) as Record<string, unknown>;
+        const modelInfo = (showJson.model_info && typeof showJson.model_info === 'object'
+          ? showJson.model_info
+          : {}) as Record<string, unknown>;
+        family = typeof details.family === 'string' ? details.family : undefined;
+        quantization =
+          typeof details.quantization_level === 'string' ? details.quantization_level : undefined;
+        for (const [k, v] of Object.entries(modelInfo)) {
+          if (k.endsWith('.context_length') && typeof v === 'number') {
+            contextLength = v;
+            break;
+          }
+        }
+      }
+
+      // 1. Streaming + basic chat probe
+      const streamRes = await fetch(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          messages: [{ role: 'user', content: 'Reply with OK.' }],
+          options: { temperature: 0, num_predict: 16 },
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (streamRes.ok && streamRes.body) {
+        const reader = streamRes.body.getReader();
+        const dec = new TextDecoder();
+        let chunks = 0;
+        let combined = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const raw = dec.decode(value, { stream: true });
+          for (const line of raw.split('\n')) {
+            if (!line.trim()) continue;
+            try {
+              const obj = JSON.parse(line) as { message?: { content?: string } };
+              if (obj.message?.content) {
+                chunks++;
+                combined += obj.message.content;
+              }
+            } catch {
+              // ignore partial line
+            }
+          }
+        }
+        basicChat = Boolean(combined.trim());
+        streaming = chunks >= 1 && basicChat;
+      }
+
+      // 2. Structured JSON output probe
+      const jsonRes = await fetch(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          format: 'json',
+          messages: [{ role: 'user', content: 'Return a JSON object with {"status":"ok"}.' }],
+          options: { temperature: 0, num_predict: 48 },
+        }),
+        signal: AbortSignal.timeout(25000),
+      }).catch(() => null);
+      if (jsonRes && jsonRes.ok) {
+        const jData = (await jsonRes.json()) as { message?: { content?: string } };
+        try {
+          const parsed = JSON.parse(String(jData.message?.content || '{}'));
+          structuredOutput = Boolean(parsed && typeof parsed === 'object');
+        } catch {
+          structuredOutput = false;
+        }
+      }
+
+      // 3 & 4. Tool calling + tool continuation probe
+      const toolMsg = { role: 'user', content: 'Call list_files with path "."' };
+      const toolRes = await fetch(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          messages: [
+            { role: 'system', content: 'Call tools when asked.' },
+            toolMsg,
+          ],
+          tools: [AGENT_TOOLS[0]],
+          options: { temperature: 0 },
+        }),
+        signal: AbortSignal.timeout(30000),
+      }).catch(() => null);
+
+      if (toolRes && toolRes.ok) {
+        const tData = (await toolRes.json()) as {
+          message?: { content?: string; tool_calls?: Array<Record<string, unknown>> };
+        };
+        const calls = Array.isArray(tData.message?.tool_calls) ? tData.message!.tool_calls! : [];
+        if (calls.length > 0) {
+          toolCalling = true;
+          const contRes = await fetch(`${baseUrl}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model,
+              stream: false,
+              messages: [
+                { role: 'system', content: 'Summarize tool results in one short sentence.' },
+                toolMsg,
+                { role: 'assistant', content: tData.message?.content || '', tool_calls: calls },
+                { role: 'tool', name: 'list_files', content: 'README.md\npackage.json' },
+              ],
+              options: { temperature: 0, num_predict: 64 },
+            }),
+            signal: AbortSignal.timeout(25000),
+          }).catch(() => null);
+          if (contRes && contRes.ok) {
+            const cData = (await contRes.json()) as { message?: { content?: string } };
+            toolContinuation = Boolean(cData.message?.content?.trim());
+          }
+        }
+      }
+
+      const report = {
+        model,
+        checkedAt: new Date().toISOString(),
+        latencyMs: Date.now() - started,
+        basicChat,
+        streaming,
+        structuredOutput,
+        toolCalling,
+        toolContinuation,
+        contextLength,
+        family,
+        quantization,
+      };
+      recordAudit(
+        'ollama.capability_test',
+        model,
+        basicChat,
+        `chat=${basicChat} stream=${streaming} json=${structuredOutput} tools=${toolCalling} loop=${toolContinuation}`
+      );
+      return res.json(report);
+    } catch (err) {
+      return res.status(503).json({
+        model,
+        checkedAt: new Date().toISOString(),
+        latencyMs: Date.now() - started,
+        basicChat,
+        streaming,
+        structuredOutput,
+        toolCalling,
+        toolContinuation,
+        error: err instanceof Error ? err.message : String(err),
       });
     }
   });
@@ -1663,10 +2029,11 @@ async function startServer() {
 
   // --- Complete Kilo CLI & Config APIs ---
   app.get('/api/kilo/status', async (_req: Request, res: Response) => {
-    const [globalPath, projectPath, rules, cli] = await Promise.all([
+    const [globalPath, projectPath, rules, skills, cli] = await Promise.all([
       resolveKiloPath('global'),
       resolveKiloPath('project'),
       discoverKiloRules(),
+      discoverKiloSkills(),
       detectKiloCli(),
     ]);
 
@@ -1719,6 +2086,7 @@ async function startServer() {
       defaultModel: typeof activeData?.model === 'string' ? activeData.model : null,
       mcpServers,
       rules,
+      skills,
       cli,
     });
   });
@@ -1815,9 +2183,93 @@ async function startServer() {
     }
   });
 
-  // --- AI Chatting: Prompt Enhancer, Tool Approval Execution, Streaming Agent Loop & Kilo CLI ---
+  app.post('/api/kilo/auto-sync', async (req: Request, res: Response) => {
+    const scope = req.body?.scope === 'global' ? 'global' : 'project';
+    const baseUrl = normalizeOllamaBase(req.body?.baseUrl);
+    const v1BaseUrl = `${baseUrl}/v1`;
+    const context = Number(req.body?.context) || 32768;
+    const output = Number(req.body?.output) || 8192;
+    const allowSidecar = Boolean(req.body?.allowSidecarForJsonc);
+
+    try {
+      const tagsData = await fetchJsonWithTimeout(`${baseUrl}/api/tags`, 2500);
+      const installed = Array.isArray(tagsData?.models)
+        ? tagsData.models
+            .map((m: Record<string, unknown>) => String(m?.name || m?.model || '').trim())
+            .filter(Boolean)
+        : [];
+      const requestedModel =
+        typeof req.body?.model === 'string' && req.body.model.trim()
+          ? req.body.model.trim().replace(/^ollama\//, '')
+          : '';
+      const modelsToRegister = Array.from(
+        new Set([...(requestedModel ? [requestedModel] : []), ...installed])
+      ).filter((m) => !m.includes('embed'));
+
+      if (modelsToRegister.length === 0) {
+        return res.status(400).json({
+          ok: false,
+          error: `No chat-capable Ollama models found at ${baseUrl}. Pull a model (e.g. qwen2.5-coder:7b) or pass a model name.`,
+        });
+      }
+
+      const cfgPath = await resolveKiloPath(scope);
+      const data = (await readJsonSafe(cfgPath)) || {};
+      const provider = (data.provider && typeof data.provider === 'object' ? data.provider : {}) as Record<
+        string,
+        unknown
+      >;
+      const ollama = (provider.ollama && typeof provider.ollama === 'object' ? provider.ollama : {}) as Record<
+        string,
+        unknown
+      >;
+      const models = (ollama.models && typeof ollama.models === 'object' ? ollama.models : {}) as Record<
+        string,
+        unknown
+      >;
+
+      ollama.baseURL = v1BaseUrl;
+      for (const shortName of modelsToRegister) {
+        models[shortName] = {
+          name: shortName,
+          tool_call: true,
+          limit: { context, output },
+        };
+      }
+      ollama.models = models;
+      provider.ollama = ollama;
+      data.provider = provider;
+      if (!data.model || typeof data.model !== 'string') {
+        data.model = `ollama/${modelsToRegister[0]}`;
+      }
+
+      const result = await saveKiloConfig(cfgPath, data, allowSidecar);
+      return res.json({
+        ok: true,
+        syncedModels: modelsToRegister,
+        defaultModel: data.model,
+        ...result,
+      });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // --- AI Chatting: Prompt Enhancer, Cancel, Tool Approval Execution, Hybrid Streaming Agent Loop & Kilo CLI ---
+  app.post('/api/chat/cancel', (req: Request, res: Response) => {
+    const requestId = typeof req.body?.requestId === 'string' ? req.body.requestId.trim() : '';
+    if (!requestId) return res.status(400).json({ error: 'requestId is required' });
+    const ctrl = ACTIVE_CHAT_REQUESTS.get(requestId);
+    if (!ctrl) return res.json({ ok: false, cancelled: false });
+    ctrl.abort();
+    ACTIVE_CHAT_REQUESTS.delete(requestId);
+    recordAudit('chat.cancel', requestId, true, 'Cancelled active stream request');
+    return res.json({ ok: true, cancelled: true });
+  });
+
   app.post('/api/chat/enhance', async (req: Request, res: Response) => {
     const baseUrl = normalizeOllamaBase(req.body?.baseUrl);
+    const privacyMode = req.body?.privacyMode === 'local_only' ? 'local_only' : 'standard';
     const fastModel = typeof req.body?.fastModel === 'string' ? req.body.fastModel.trim() : '';
     const model = fastModel || (typeof req.body?.model === 'string' ? req.body.model.trim() : '');
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
@@ -1825,7 +2277,8 @@ async function startServer() {
     if (!prompt) return res.status(400).json({ error: 'Prompt is empty' });
 
     const started = Date.now();
-    if (model) {
+    const allowRemoteEndpoint = privacyMode !== 'local_only' || isLocalEndpointUrl(baseUrl);
+    if (model && !model.startsWith('kilo/') && allowRemoteEndpoint) {
       try {
         const userContent = workspaceSummary
           ? `Workspace context:\n${workspaceSummary.slice(0, 1200)}\n\nDraft prompt:\n${prompt}`
@@ -1834,7 +2287,7 @@ async function startServer() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model,
+            model: model.replace(/^ollama\//, ''),
             stream: false,
             messages: [
               {
@@ -1856,7 +2309,7 @@ async function startServer() {
             return res.json({
               enhanced,
               source: 'ollama',
-              modelUsed: model,
+              modelUsed: model.replace(/^ollama\//, ''),
               latencyMs: Date.now() - started,
             });
           }
@@ -1875,10 +2328,12 @@ async function startServer() {
     const args = rawArgs && typeof rawArgs === 'object' ? (rawArgs as Record<string, unknown>) : {};
     const prep = await prepareMutatingTool(String(name || ''), args);
     if (!prep.ok) {
+      recordAudit('chat.apply_tool', String(args.path || name || 'unknown'), false, prep.error || 'Failed to prepare');
       return res.status(400).json({ ok: false, error: prep.error || 'Failed to prepare edit' });
     }
     try {
       const snapshot = await applyPreparedEdit(prep.relPath, prep.afterText);
+      recordAudit('chat.apply_tool', prep.relPath, true, `Applied approved ${String(name)}`);
       return res.json({
         ok: true,
         path: prep.relPath,
@@ -1892,9 +2347,14 @@ async function startServer() {
 
   app.post('/api/chat/stream', async (req: Request, res: Response) => {
     const {
-      backend = 'ollama',
+      requestId: rawRequestId,
+      sessionId: rawSessionId,
+      messageId: rawMessageId,
+      privacyMode: rawPrivacyMode = 'standard',
+      backend = 'hybrid',
       baseUrl: rawBaseUrl,
       model,
+      roleModels = {},
       messages,
       mode = 'code',
       role = 'code',
@@ -1911,6 +2371,18 @@ async function startServer() {
       return res.status(400).json({ error: 'messages array is required' });
     }
 
+    const requestId =
+      typeof rawRequestId === 'string' && rawRequestId.trim()
+        ? rawRequestId.trim()
+        : `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    if (ACTIVE_CHAT_REQUESTS.has(requestId)) {
+      return res.status(409).json({ error: `Duplicate active requestId: ${requestId}` });
+    }
+
+    const privacyMode = rawPrivacyMode === 'local_only' ? 'local_only' : 'standard';
+    const requestedBackend: 'hybrid' | 'ollama' | 'kilo' =
+      backend === 'kilo' || backend === 'ollama' ? backend : 'hybrid';
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -1920,31 +2392,276 @@ async function startServer() {
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       }
     };
+    const emitUnified = (type: string, detail?: string) => {
+      sendEvent('unified_event', {
+        id: `ue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        requestId,
+        sessionId: typeof rawSessionId === 'string' ? rawSessionId : undefined,
+        messageId: typeof rawMessageId === 'string' ? rawMessageId : undefined,
+        type,
+        timestamp: new Date().toISOString(),
+        detail,
+      });
+    };
 
     const streamStartedAt = Date.now();
     const controller = new AbortController();
-    req.on('close', () => controller.abort());
+    ACTIVE_CHAT_REQUESTS.set(requestId, controller);
+    res.on('close', () => {
+      ACTIVE_CHAT_REQUESTS.delete(requestId);
+      if (!res.writableFinished) controller.abort();
+    });
 
-    // Real-time streaming Kilo CLI execution path via spawn
-    if (backend === 'kilo') {
-      const userLast = [...messages].reverse().find((m) => m.role === 'user');
-      const promptText = String(userLast?.content || '');
+    emitUnified('request_started', `${requestedBackend} · ${mode}/${role} (${privacyMode})`);
+    emitUnified('context_preparing', 'Collecting workspace rules and file context');
+
+    const baseUrl = normalizeOllamaBase(rawBaseUrl);
+    if (privacyMode === 'local_only' && !isLocalEndpointUrl(baseUrl)) {
+      emitUnified('response_failed', `Blocked non-local Ollama URL ${baseUrl} in Local-Only mode`);
+      sendEvent('error', {
+        error: `Local-Only Privacy Mode blocked non-local endpoint "${baseUrl}". Use a localhost Ollama URL or switch to Standard mode.`,
+      });
+      ACTIVE_CHAT_REQUESTS.delete(requestId);
+      return res.end();
+    }
+
+    const rules = await discoverKiloRules();
+    const rulesSummary = rules.length
+      ? `\n\nActive Kilo/AGENTS project rules:\n${rules
+          .slice(0, 4)
+          .map((r) => `- [${r.scope}] ${r.name}: ${redactSecrets(r.preview).text}`)
+          .join('\n')}`
+      : '';
+
+    const envHintParts: string[] = [];
+    if (typeof activeFilePath === 'string' && activeFilePath.trim()) {
+      envHintParts.push(`Active editor file: ${activeFilePath.trim()}`);
+    }
+    if (typeof workspaceSummary === 'string' && workspaceSummary.trim()) {
+      envHintParts.push(`Top workspace paths:\n${workspaceSummary.trim().slice(0, 1200)}`);
+    }
+    const envHint = envHintParts.length ? `\n\n${envHintParts.join('\n')}` : '';
+    emitUnified('context_ready', `${rules.length} rule file(s) loaded`);
+
+    const systemPrompt =
+      (ROLE_SYSTEM_PROMPTS[role] || ROLE_SYSTEM_PROMPTS[mode] || ROLE_SYSTEM_PROMPTS.code) +
+      rulesSummary +
+      envHint;
+
+    // Lightweight parallel runtime availability probe for Hybrid decision
+    const [tagsData, kiloInstalled] = await Promise.all([
+      fetchJsonWithTimeout(`${baseUrl}/api/tags`, 1500),
+      execFileAsync('kilo', ['--version'], { timeout: 1500 })
+        .then(() => true)
+        .catch(() => false),
+    ]);
+    const installedOllamaModels: string[] = Array.isArray(tagsData?.models)
+      ? tagsData.models
+          .map((m: Record<string, unknown>) => String(m?.name || m?.model || '').trim())
+          .filter(Boolean)
+      : [];
+    const ollamaReachable = tagsData !== null;
+
+    const rMap = (roleModels && typeof roleModels === 'object' ? roleModels : {}) as Record<string, unknown>;
+    const rolePreferredRaw = (() => {
+      if (role === 'code_review' && typeof rMap.code_review === 'string') return rMap.code_review.trim();
+      if (role === 'documentation' && typeof rMap.documentation === 'string') return rMap.documentation.trim();
+      if (mode === 'ask' && typeof rMap.fast_assistant === 'string') return rMap.fast_assistant.trim();
+      if (typeof rMap.coding_agent === 'string') return rMap.coding_agent.trim();
+      return '';
+    })();
+
+    const requestedModelStr = typeof model === 'string' ? model.trim() : '';
+    const pickOllamaModel = (): string => {
+      if (requestedModelStr && !requestedModelStr.startsWith('kilo/')) {
+        return requestedModelStr.replace(/^ollama\//, '');
+      }
+      if (rolePreferredRaw && !rolePreferredRaw.startsWith('kilo/')) {
+        return rolePreferredRaw.replace(/^ollama\//, '');
+      }
+      return installedOllamaModels[0] || 'qwen2.5-coder:7b';
+    };
+    const pickKiloModel = (): string => {
+      if (requestedModelStr) {
+        if (requestedModelStr.includes('/')) return requestedModelStr;
+        return `ollama/${requestedModelStr}`;
+      }
+      if (rolePreferredRaw) {
+        return rolePreferredRaw.includes('/') ? rolePreferredRaw : `ollama/${rolePreferredRaw}`;
+      }
+      return 'kilo/kilo-auto/free';
+    };
+
+    type EngineRunResult = { ok: boolean; streamedAny: boolean; errorMessage?: string };
+
+    const runKiloEngine = async (targetModel: string): Promise<EngineRunResult> => {
+      // Auto-sync Ollama config to project kilo.json when invoking an ollama/* model through Kilo CLI
+      if (targetModel.startsWith('ollama/')) {
+        try {
+          const shortName = targetModel.replace(/^ollama\//, '');
+          const cfgPath = await resolveKiloPath('project');
+          if (!cfgPath.toLowerCase().endsWith('.jsonc')) {
+            const existing = (await readJsonSafe(cfgPath)) || {};
+            const provider = (existing.provider && typeof existing.provider === 'object'
+              ? existing.provider
+              : {}) as Record<string, unknown>;
+            const ollamaCfg = (provider.ollama && typeof provider.ollama === 'object'
+              ? provider.ollama
+              : {}) as Record<string, unknown>;
+            const modelsCfg = (ollamaCfg.models && typeof ollamaCfg.models === 'object'
+              ? ollamaCfg.models
+              : {}) as Record<string, unknown>;
+            if (ollamaCfg.baseURL !== `${baseUrl}/v1` || !modelsCfg[shortName]) {
+              ollamaCfg.baseURL = `${baseUrl}/v1`;
+              modelsCfg[shortName] = {
+                name: shortName,
+                tool_call: true,
+                limit: { context: Number(numCtx) || 32768, output: 8192 },
+              };
+              ollamaCfg.models = modelsCfg;
+              provider.ollama = ollamaCfg;
+              existing.provider = provider;
+              await saveKiloConfig(cfgPath, existing, false);
+            }
+          }
+        } catch {
+          // Non-fatal; continue launching Kilo CLI
+        }
+      }
+
+      const recentHistory = messages
+        .slice(-6, -1)
+        .map((m: Record<string, unknown>) => `${String(m.role || 'user').toUpperCase()}: ${String(m.content || '').slice(0, 1500)}`)
+        .join('\n\n');
+      const userLast = [...messages].reverse().find((m: Record<string, unknown>) => m.role === 'user');
+      const userText = String(userLast?.content || '');
+      const promptParts = [
+        `Mode: ${mode} | Role: ${role}`,
+        activeFilePath ? `Active editor file: ${String(activeFilePath)}` : '',
+        rules.length ? `Project rules: ${rules.slice(0, 3).map((r) => r.name).join(', ')}` : '',
+        recentHistory ? `Recent conversation:\n${recentHistory}` : '',
+        `Current request:\n${userText}`,
+      ].filter(Boolean);
+      const kiloPrompt = promptParts.join('\n\n');
+
       const kiloArgs = ['run', '--format', 'json'];
-      if (typeof model === 'string' && model.trim()) {
-        const trimmed = model.trim();
-        kiloArgs.push('--model', trimmed.includes('/') ? trimmed : `ollama/${trimmed}`);
+      if (targetModel.trim()) {
+        kiloArgs.push('--model', targetModel.trim());
       }
       if (permissionMode === 'autonomous') {
         kiloArgs.push('--auto');
       }
-      kiloArgs.push(promptText);
+      kiloArgs.push(kiloPrompt);
 
-      await new Promise<void>((resolve) => {
+      let streamedAny = false;
+      const seenToolIds = new Set<string>();
+
+      const processKiloJsonEvent = (evt: Record<string, unknown>) => {
+        const evtType = String(evt.type || '').toLowerCase();
+        const part = (evt.part && typeof evt.part === 'object' ? evt.part : null) as Record<string, unknown> | null;
+
+        if (typeof evt.thought === 'string' && evt.thought) {
+          sendEvent('thought', { delta: evt.thought });
+          streamedAny = true;
+        } else if (typeof evt.reasoning === 'string' && evt.reasoning) {
+          sendEvent('thought', { delta: evt.reasoning });
+          streamedAny = true;
+        } else if (part && String(part.type || '') === 'reasoning' && typeof part.text === 'string') {
+          sendEvent('thought', { delta: part.text });
+          streamedAny = true;
+        }
+
+        // Structured tool call / update parsing from Kilo CLI JSON stream
+        if (
+          evtType.includes('tool') ||
+          (part && String(part.type || '') === 'tool') ||
+          evt.tool_call ||
+          evt.tool
+        ) {
+          const toolObj = (part?.type === 'tool' ? part : evt.tool_call || evt.tool || evt) as Record<string, unknown>;
+          const callId = String(toolObj.callID || toolObj.id || evt.id || `kilo-tc-${Date.now()}`);
+          const toolName = String(toolObj.tool || toolObj.name || 'kilo_tool');
+          const state = (toolObj.state && typeof toolObj.state === 'object'
+            ? toolObj.state
+            : {}) as Record<string, unknown>;
+          const argsObj = (state.input && typeof state.input === 'object'
+            ? state.input
+            : toolObj.input && typeof toolObj.input === 'object'
+            ? toolObj.input
+            : {}) as Record<string, unknown>;
+
+          if (!seenToolIds.has(callId)) {
+            seenToolIds.add(callId);
+            emitUnified('tool_call_started', `Kilo · ${toolName}`);
+            sendEvent('tool_call', { id: callId, name: toolName, arguments: argsObj });
+            streamedAny = true;
+          }
+
+          const stateStatus = String(state.status || toolObj.status || '').toLowerCase();
+          if (stateStatus === 'completed' || stateStatus === 'error' || state.output !== undefined || evt.output !== undefined) {
+            const output = String(state.output ?? evt.output ?? state.error ?? '');
+            const modifiedPath = typeof argsObj.filePath === 'string'
+              ? argsObj.filePath
+              : typeof argsObj.path === 'string'
+              ? argsObj.path
+              : undefined;
+            const ok = stateStatus !== 'error';
+            emitUnified(ok ? 'tool_call_completed' : 'tool_call_failed', `Kilo · ${toolName}`);
+            if (ok && modifiedPath) {
+              emitUnified('file_changed', modifiedPath);
+              recordAudit('kilo.file_change', modifiedPath, true, `Kilo tool ${toolName}`);
+            }
+            sendEvent('tool_result', {
+              id: callId,
+              name: toolName,
+              ok,
+              output: output.slice(0, 12000),
+              modifiedPath,
+            });
+          }
+        }
+
+        if (Array.isArray(evt.plan) || Array.isArray(evt.steps) || Array.isArray(evt.todos)) {
+          const rawSteps = (evt.plan || evt.steps || evt.todos) as Array<Record<string, unknown>>;
+          const normalized = rawSteps
+            .map((s) => ({
+              content: String(s.content || s.title || s.text || '').trim(),
+              status:
+                s.status === 'completed' || s.status === 'done'
+                  ? 'completed'
+                  : s.status === 'in_progress' || s.status === 'running'
+                  ? 'in_progress'
+                  : 'pending',
+              priority: typeof s.priority === 'string' ? s.priority : undefined,
+            }))
+            .filter((s) => s.content);
+          if (normalized.length > 0) {
+            sendEvent('plan_steps', { steps: normalized });
+            streamedAny = true;
+          }
+        }
+
+        if (typeof evt.text === 'string' && evt.text) {
+          sendEvent('token', { delta: evt.text });
+          streamedAny = true;
+        } else if (typeof evt.content === 'string' && evt.content) {
+          sendEvent('token', { delta: evt.content });
+          streamedAny = true;
+        } else if (typeof evt.delta === 'string' && evt.delta) {
+          sendEvent('token', { delta: evt.delta });
+          streamedAny = true;
+        } else if (part && String(part.type || '') === 'text' && typeof part.text === 'string' && part.text) {
+          sendEvent('token', { delta: part.text });
+          streamedAny = true;
+        }
+      };
+
+      return new Promise<EngineRunResult>((resolve) => {
         let settled = false;
-        const finish = () => {
+        const finish = (result: EngineRunResult) => {
           if (settled) return;
           settled = true;
-          resolve();
+          resolve(result);
         };
 
         let child;
@@ -1955,12 +2672,11 @@ async function startServer() {
             stdio: ['ignore', 'pipe', 'pipe'],
           });
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          sendEvent('error', {
-            error: `Kilo CLI unavailable or failed: ${msg}. Switch backend to Ollama Native or install 'kilo' CLI.`,
+          finish({
+            ok: false,
+            streamedAny: false,
+            errorMessage: `Kilo CLI unavailable or failed: ${err instanceof Error ? err.message : String(err)}`,
           });
-          res.end();
-          finish();
           return;
         }
 
@@ -1983,19 +2699,10 @@ async function startServer() {
             const trimmed = line.trim();
             if (!trimmed) continue;
             try {
-              const evt = JSON.parse(trimmed) as Record<string, unknown>;
-              if (typeof evt.thought === 'string' && evt.thought) {
-                sendEvent('thought', { delta: evt.thought });
-              }
-              if (typeof evt.text === 'string' && evt.text) {
-                sendEvent('token', { delta: evt.text });
-              } else if (typeof evt.content === 'string' && evt.content) {
-                sendEvent('token', { delta: evt.content });
-              } else if (typeof evt.delta === 'string' && evt.delta) {
-                sendEvent('token', { delta: evt.delta });
-              }
+              processKiloJsonEvent(JSON.parse(trimmed) as Record<string, unknown>);
             } catch {
               sendEvent('token', { delta: line + '\n' });
+              streamedAny = true;
             }
           }
         });
@@ -2007,355 +2714,495 @@ async function startServer() {
         });
 
         child.on('error', (err) => {
-          sendEvent('error', {
-            error: `Kilo CLI unavailable: ${err.message}. Switch to Ollama Native or install 'kilo' CLI.`,
+          finish({
+            ok: false,
+            streamedAny,
+            errorMessage: `Kilo CLI unavailable: ${err.message}`,
           });
-          res.end();
-          finish();
         });
 
         child.on('close', (code) => {
           if (outBuf.trim()) {
             try {
-              const evt = JSON.parse(outBuf.trim()) as Record<string, unknown>;
-              if (typeof evt.text === 'string') sendEvent('token', { delta: evt.text });
-              else if (typeof evt.content === 'string') sendEvent('token', { delta: evt.content });
+              processKiloJsonEvent(JSON.parse(outBuf.trim()) as Record<string, unknown>);
             } catch {
               sendEvent('token', { delta: outBuf });
+              streamedAny = true;
             }
           }
-          if (stderrBuf.trim()) {
+          if (stderrBuf.trim() && streamedAny) {
             sendEvent('thought', { delta: stderrBuf.trim().slice(0, 4000) });
           }
           if (code !== 0 && code !== null && !controller.signal.aborted) {
-            sendEvent('error', {
-              error: `Kilo CLI exited with code ${code}${stderrBuf.trim() ? `: ${stderrBuf.trim().slice(0, 300)}` : ''}`,
+            finish({
+              ok: false,
+              streamedAny,
+              errorMessage: `Kilo CLI exited with code ${code}${stderrBuf.trim() ? `: ${stderrBuf.trim().slice(0, 300)}` : ''}`,
             });
           } else {
             sendEvent('done', {
               stopReason: controller.signal.aborted ? 'cancelled' : 'kilo_finished',
-              model: typeof model === 'string' ? model : 'kilo/kilo-auto/free',
+              model: targetModel || 'kilo/kilo-auto/free',
               usage: { latencyMs: Date.now() - streamStartedAt },
               backups: [],
             });
+            finish({ ok: true, streamedAny });
           }
-          res.end();
-          finish();
         });
       });
-      return;
-    }
-
-    const baseUrl = normalizeOllamaBase(rawBaseUrl);
-    const selectedModel = typeof model === 'string' && model.trim() ? model.trim() : 'qwen2.5-coder:7b';
-    const readOnlyMode =
-      mode === 'plan' ||
-      mode === 'ask' ||
-      role === 'architect' ||
-      role === 'code_review' ||
-      role === 'documentation';
-    const availableTools = enableTools
-      ? readOnlyMode
-        ? AGENT_TOOLS.filter((t) => !['write_file', 'edit_file'].includes(t.function.name))
-        : AGENT_TOOLS
-      : undefined;
-
-    const rules = await discoverKiloRules();
-    const rulesSummary = rules.length
-      ? `\n\nActive Kilo/AGENTS project rules:\n${rules
-          .slice(0, 4)
-          .map((r) => `- [${r.scope}] ${r.name}: ${r.preview}`)
-          .join('\n')}`
-      : '';
-
-    const envHintParts: string[] = [];
-    if (typeof activeFilePath === 'string' && activeFilePath.trim()) {
-      envHintParts.push(`Active editor file: ${activeFilePath.trim()}`);
-    }
-    if (typeof workspaceSummary === 'string' && workspaceSummary.trim()) {
-      envHintParts.push(`Top workspace paths:\n${workspaceSummary.trim().slice(0, 1200)}`);
-    }
-    const envHint = envHintParts.length ? `\n\n${envHintParts.join('\n')}` : '';
-
-    const systemPrompt =
-      (ROLE_SYSTEM_PROMPTS[role] || ROLE_SYSTEM_PROMPTS[mode] || ROLE_SYSTEM_PROMPTS.code) +
-      rulesSummary +
-      envHint;
-
-    const conv: Array<Record<string, unknown>> = [
-      { role: 'system', content: systemPrompt },
-      ...messages.map((m: Record<string, unknown>) => ({
-        role: m.role,
-        content: m.content,
-      })),
-    ];
-
-    const backups: BackupSnapshot[] = [];
-    let totalPromptTokens = 0;
-    let totalEvalTokens = 0;
-    let totalEvalNs = 0;
-
-    const finishUsage = () => {
-      const latencyMs = Date.now() - streamStartedAt;
-      const tokensPerSec =
-        totalEvalTokens > 0 && totalEvalNs > 0
-          ? Number(((totalEvalTokens / totalEvalNs) * 1e9).toFixed(1))
-          : totalEvalTokens > 0 && latencyMs > 0
-          ? Number(((totalEvalTokens / latencyMs) * 1000).toFixed(1))
-          : undefined;
-      return {
-        promptTokens: totalPromptTokens,
-        evalTokens: totalEvalTokens,
-        latencyMs,
-        tokensPerSec,
-      };
     };
 
-    try {
-      for (let step = 0; step < 8; step++) {
-        const payload: Record<string, unknown> = {
-          model: selectedModel,
-          messages: conv,
-          stream: true,
-          keep_alive: keepAlive,
-          options: {
-            temperature: Number(temperature) || 0.2,
-            num_ctx: Number(numCtx) || 32768,
-          },
+    const runOllamaEngine = async (selectedModel: string): Promise<EngineRunResult> => {
+      const readOnlyMode =
+        mode === 'plan' ||
+        mode === 'ask' ||
+        role === 'architect' ||
+        role === 'code_review' ||
+        role === 'documentation';
+      const availableTools = enableTools
+        ? readOnlyMode
+          ? AGENT_TOOLS.filter((t) => !['write_file', 'edit_file'].includes(t.function.name))
+          : AGENT_TOOLS
+        : undefined;
+
+      const conv: Array<Record<string, unknown>> = [
+        { role: 'system', content: systemPrompt },
+        ...messages.map((m: Record<string, unknown>) => ({
+          role: m.role,
+          content: m.content,
+        })),
+      ];
+
+      const backups: BackupSnapshot[] = [];
+      let totalPromptTokens = 0;
+      let totalEvalTokens = 0;
+      let totalEvalNs = 0;
+      let streamedAny = false;
+
+      const finishUsage = () => {
+        const latencyMs = Date.now() - streamStartedAt;
+        const tokensPerSec =
+          totalEvalTokens > 0 && totalEvalNs > 0
+            ? Number(((totalEvalTokens / totalEvalNs) * 1e9).toFixed(1))
+            : totalEvalTokens > 0 && latencyMs > 0
+            ? Number(((totalEvalTokens / latencyMs) * 1000).toFixed(1))
+            : undefined;
+        return {
+          promptTokens: totalPromptTokens,
+          evalTokens: totalEvalTokens,
+          latencyMs,
+          tokensPerSec,
         };
-        if (availableTools && availableTools.length > 0) {
-          payload.tools = availableTools;
-        }
+      };
 
-        const upstream = await fetch(`${baseUrl}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-
-        if (!upstream.ok || !upstream.body) {
-          const errText = await upstream.text().catch(() => '');
-          sendEvent('error', {
-            error: errText || `Ollama returned HTTP ${upstream.status} at ${baseUrl}`,
-          });
-          return res.end();
-        }
-
-        const reader = upstream.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let assistantContent = '';
-        const collectedToolCalls: Array<Record<string, unknown>> = [];
-        const thinkState = { inThink: false, carry: '' };
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
-          for (const line of lines) {
-            if (!line.trim()) continue;
-            let evt: Record<string, unknown>;
-            try {
-              evt = JSON.parse(line) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            const msg = (evt.message && typeof evt.message === 'object' ? evt.message : {}) as Record<string, unknown>;
-            if (typeof msg.thinking === 'string' && msg.thinking) {
-              sendEvent('thought', { delta: msg.thinking });
-            }
-            if (typeof msg.content === 'string' && msg.content) {
-              const { contentDelta, thinkingDelta } = splitThinkingStream(msg.content, thinkState);
-              if (thinkingDelta) sendEvent('thought', { delta: thinkingDelta });
-              if (contentDelta) {
-                assistantContent += contentDelta;
-                sendEvent('token', { delta: contentDelta });
-              }
-            }
-            if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-              for (const tc of msg.tool_calls) {
-                if (tc && typeof tc === 'object') collectedToolCalls.push(tc as Record<string, unknown>);
-              }
-            }
-            if (evt.done) {
-              totalPromptTokens += Number(evt.prompt_eval_count) || 0;
-              totalEvalTokens += Number(evt.eval_count) || 0;
-              totalEvalNs += Number(evt.eval_duration) || 0;
-            }
-          }
-        }
-
-        if (thinkState.carry) {
-          if (thinkState.inThink) sendEvent('thought', { delta: thinkState.carry });
-          else {
-            assistantContent += thinkState.carry;
-            sendEvent('token', { delta: thinkState.carry });
-          }
-        }
-
-        if (collectedToolCalls.length === 0) {
-          sendEvent('done', {
-            stopReason: 'end_turn',
+      try {
+        for (let step = 0; step < 8; step++) {
+          const payload: Record<string, unknown> = {
             model: selectedModel,
-            usage: finishUsage(),
-            backups,
-          });
-          return res.end();
-        }
-
-        conv.push({
-          role: 'assistant',
-          content: assistantContent,
-          tool_calls: collectedToolCalls,
-        });
-
-        const parsedCalls = collectedToolCalls.map((tc, idx) => {
-          const fn = (tc.function && typeof tc.function === 'object' ? tc.function : {}) as Record<string, unknown>;
-          const toolName = String(fn.name || '');
-          let args: Record<string, unknown> = {};
-          if (typeof fn.arguments === 'string') {
-            try {
-              args = JSON.parse(fn.arguments) as Record<string, unknown>;
-            } catch {
-              args = {};
-            }
-          } else if (fn.arguments && typeof fn.arguments === 'object') {
-            args = fn.arguments as Record<string, unknown>;
+            messages: conv,
+            stream: true,
+            keep_alive: keepAlive,
+            options: {
+              temperature: Number(temperature) || 0.2,
+              num_ctx: Number(numCtx) || 32768,
+            },
+          };
+          if (availableTools && availableTools.length > 0) {
+            payload.tools = availableTools;
           }
-          const callId = String(tc.id || `tc_${step}_${idx}`);
-          return { callId, toolName, args };
-        });
 
-        const READ_ONLY_PARALLEL_SET = new Set(['list_files', 'read_file', 'search_code', 'git_status', 'git_diff']);
-        const allParallelReads =
-          parsedCalls.length > 1 && parsedCalls.every((c) => READ_ONLY_PARALLEL_SET.has(c.toolName));
+          const upstream = await fetch(`${baseUrl}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
 
-        if (allParallelReads) {
+          if (!upstream.ok || !upstream.body) {
+            const errText = await upstream.text().catch(() => '');
+            return {
+              ok: false,
+              streamedAny,
+              errorMessage: errText || `Ollama returned HTTP ${upstream.status} at ${baseUrl}`,
+            };
+          }
+
+          const reader = upstream.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let assistantContent = '';
+          const collectedToolCalls: Array<Record<string, unknown>> = [];
+          const thinkState = { inThink: false, carry: '' };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              let evt: Record<string, unknown>;
+              try {
+                evt = JSON.parse(line) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+              const msg = (evt.message && typeof evt.message === 'object' ? evt.message : {}) as Record<string, unknown>;
+              if (typeof msg.thinking === 'string' && msg.thinking) {
+                sendEvent('thought', { delta: msg.thinking });
+                streamedAny = true;
+              }
+              if (typeof msg.content === 'string' && msg.content) {
+                const { contentDelta, thinkingDelta } = splitThinkingStream(msg.content, thinkState);
+                if (thinkingDelta) {
+                  sendEvent('thought', { delta: thinkingDelta });
+                  streamedAny = true;
+                }
+                if (contentDelta) {
+                  assistantContent += contentDelta;
+                  sendEvent('token', { delta: contentDelta });
+                  streamedAny = true;
+                }
+              }
+              if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+                for (const tc of msg.tool_calls) {
+                  if (tc && typeof tc === 'object') collectedToolCalls.push(tc as Record<string, unknown>);
+                }
+              }
+              if (evt.done) {
+                totalPromptTokens += Number(evt.prompt_eval_count) || 0;
+                totalEvalTokens += Number(evt.eval_count) || 0;
+                totalEvalNs += Number(evt.eval_duration) || 0;
+              }
+            }
+          }
+
+          if (thinkState.carry) {
+            if (thinkState.inThink) sendEvent('thought', { delta: thinkState.carry });
+            else {
+              assistantContent += thinkState.carry;
+              sendEvent('token', { delta: thinkState.carry });
+              streamedAny = true;
+            }
+          }
+
+          if (collectedToolCalls.length === 0) {
+            const finalUsage = finishUsage();
+            emitUnified('usage_updated', `${finalUsage.promptTokens}+${finalUsage.evalTokens} tok · ${finalUsage.latencyMs}ms`);
+            sendEvent('done', {
+              stopReason: 'end_turn',
+              model: selectedModel,
+              usage: finalUsage,
+              backups,
+            });
+            return { ok: true, streamedAny };
+          }
+
+          conv.push({
+            role: 'assistant',
+            content: assistantContent,
+            tool_calls: collectedToolCalls,
+          });
+
+          const parsedCalls = collectedToolCalls.map((tc, idx) => {
+            const fn = (tc.function && typeof tc.function === 'object' ? tc.function : {}) as Record<string, unknown>;
+            const toolName = String(fn.name || '');
+            let args: Record<string, unknown> = {};
+            if (typeof fn.arguments === 'string') {
+              try {
+                args = JSON.parse(fn.arguments) as Record<string, unknown>;
+              } catch {
+                args = {};
+              }
+            } else if (fn.arguments && typeof fn.arguments === 'object') {
+              args = fn.arguments as Record<string, unknown>;
+            }
+            const callId = String(tc.id || `tc_${step}_${idx}`);
+            return { callId, toolName, args };
+          });
+
+          const READ_ONLY_PARALLEL_SET = new Set(['list_files', 'read_file', 'search_code', 'git_status', 'git_diff']);
+          const allParallelReads =
+            parsedCalls.length > 1 && parsedCalls.every((c) => READ_ONLY_PARALLEL_SET.has(c.toolName));
+
+          if (allParallelReads) {
+            for (const c of parsedCalls) {
+              emitUnified('tool_call_started', c.toolName);
+              sendEvent('tool_call', { id: c.callId, name: c.toolName, arguments: c.args });
+              streamedAny = true;
+            }
+            const readResults = await Promise.all(
+              parsedCalls.map(async (c) => {
+                const t0 = Date.now();
+                const out = await executeReadOnlyTool(c.toolName, c.args);
+                return { ...c, ...out, durationMs: Date.now() - t0 };
+              })
+            );
+            for (const r of readResults) {
+              emitUnified(r.ok ? 'tool_call_completed' : 'tool_call_failed', `${r.toolName} (${r.durationMs}ms)`);
+              sendEvent('tool_result', {
+                id: r.callId,
+                name: r.toolName,
+                ok: r.ok,
+                output: r.output,
+                durationMs: r.durationMs,
+              });
+              conv.push({ role: 'tool', name: r.toolName, content: r.output });
+            }
+            continue;
+          }
+
+          let awaitingApproval = false;
           for (const c of parsedCalls) {
-            sendEvent('tool_call', { id: c.callId, name: c.toolName, arguments: c.args });
-          }
-          const readResults = await Promise.all(
-            parsedCalls.map(async (c) => {
-              const t0 = Date.now();
-              const out = await executeReadOnlyTool(c.toolName, c.args);
-              return { ...c, ...out, durationMs: Date.now() - t0 };
-            })
-          );
-          for (const r of readResults) {
-            sendEvent('tool_result', {
-              id: r.callId,
-              name: r.toolName,
-              ok: r.ok,
-              output: r.output,
-              durationMs: r.durationMs,
-            });
-            conv.push({ role: 'tool', name: r.toolName, content: r.output });
-          }
-          continue;
-        }
+            const { callId, toolName, args } = c;
+            emitUnified('tool_call_started', toolName);
+            sendEvent('tool_call', { id: callId, name: toolName, arguments: args });
+            streamedAny = true;
+            const t0 = Date.now();
 
-        let awaitingApproval = false;
-        for (const c of parsedCalls) {
-          const { callId, toolName, args } = c;
-          sendEvent('tool_call', { id: callId, name: toolName, arguments: args });
-          const t0 = Date.now();
-
-          if (toolName === 'write_file' || toolName === 'edit_file') {
-            if (readOnlyMode) {
-              const deniedMsg = `Blocked ${toolName} in read-only ${mode}/${role} mode.`;
+            if (toolName === 'write_file' || toolName === 'edit_file') {
+              if (readOnlyMode) {
+                const deniedMsg = `Blocked ${toolName} in read-only ${mode}/${role} mode.`;
+                emitUnified('tool_call_failed', deniedMsg);
+                sendEvent('tool_result', {
+                  id: callId,
+                  name: toolName,
+                  ok: false,
+                  output: deniedMsg,
+                  durationMs: Date.now() - t0,
+                });
+                conv.push({ role: 'tool', name: toolName, content: deniedMsg });
+                continue;
+              }
+              const prep = await prepareMutatingTool(toolName, args);
+              if (!prep.ok) {
+                const errMsg = prep.error || 'Could not prepare edit';
+                emitUnified('tool_call_failed', `${toolName}: ${errMsg}`);
+                sendEvent('tool_result', {
+                  id: callId,
+                  name: toolName,
+                  ok: false,
+                  output: errMsg,
+                  durationMs: Date.now() - t0,
+                });
+                conv.push({ role: 'tool', name: toolName, content: errMsg });
+                continue;
+              }
+              if (permissionMode === 'supervised') {
+                awaitingApproval = true;
+                emitUnified('permission_requested', `${toolName} -> ${prep.relPath}`);
+                sendEvent('approval_required', {
+                  id: callId,
+                  name: toolName,
+                  path: prep.relPath,
+                  arguments: args,
+                  diff: prep.diff,
+                });
+                conv.push({
+                  role: 'tool',
+                  name: toolName,
+                  content: `Pending user approval to modify ${prep.relPath}.`,
+                });
+                continue;
+              }
+              const snapshot = await applyPreparedEdit(prep.relPath, prep.afterText);
+              backups.push(snapshot);
+              const dur = Date.now() - t0;
+              emitUnified('file_changed', prep.relPath);
+              emitUnified('tool_call_completed', `${toolName} -> ${prep.relPath} (${dur}ms)`);
+              recordAudit('agent.autonomous_edit', prep.relPath, true, `${toolName} via ${selectedModel}`);
+              const appliedMsg = `Applied ${toolName} to ${prep.relPath}\n${prep.diff}`;
               sendEvent('tool_result', {
                 id: callId,
                 name: toolName,
-                ok: false,
-                output: deniedMsg,
-                durationMs: Date.now() - t0,
+                ok: true,
+                output: appliedMsg,
+                modifiedPath: prep.relPath,
+                durationMs: dur,
               });
-              conv.push({ role: 'tool', name: toolName, content: deniedMsg });
-              continue;
-            }
-            const prep = await prepareMutatingTool(toolName, args);
-            if (!prep.ok) {
-              const errMsg = prep.error || 'Could not prepare edit';
+              conv.push({ role: 'tool', name: toolName, content: appliedMsg });
+            } else {
+              const toolRes = await executeReadOnlyTool(toolName, args);
+              const dur = Date.now() - t0;
+              emitUnified(toolRes.ok ? 'tool_call_completed' : 'tool_call_failed', `${toolName} (${dur}ms)`);
               sendEvent('tool_result', {
                 id: callId,
                 name: toolName,
-                ok: false,
-                output: errMsg,
-                durationMs: Date.now() - t0,
+                ok: toolRes.ok,
+                output: toolRes.output,
+                durationMs: dur,
               });
-              conv.push({ role: 'tool', name: toolName, content: errMsg });
-              continue;
+              conv.push({ role: 'tool', name: toolName, content: toolRes.output });
             }
-            if (permissionMode === 'supervised') {
-              awaitingApproval = true;
-              sendEvent('approval_required', {
-                id: callId,
-                name: toolName,
-                path: prep.relPath,
-                arguments: args,
-                diff: prep.diff,
-              });
-              conv.push({
-                role: 'tool',
-                name: toolName,
-                content: `Pending user approval to modify ${prep.relPath}.`,
-              });
-              continue;
-            }
-            const snapshot = await applyPreparedEdit(prep.relPath, prep.afterText);
-            backups.push(snapshot);
-            const appliedMsg = `Applied ${toolName} to ${prep.relPath}\n${prep.diff}`;
-            sendEvent('tool_result', {
-              id: callId,
-              name: toolName,
-              ok: true,
-              output: appliedMsg,
-              modifiedPath: prep.relPath,
-              durationMs: Date.now() - t0,
+          }
+
+          if (awaitingApproval) {
+            const finalUsage = finishUsage();
+            emitUnified('usage_updated', `${finalUsage.promptTokens}+${finalUsage.evalTokens} tok · ${finalUsage.latencyMs}ms`);
+            sendEvent('done', {
+              stopReason: 'approval_pending',
+              model: selectedModel,
+              usage: finalUsage,
+              backups,
             });
-            conv.push({ role: 'tool', name: toolName, content: appliedMsg });
-          } else {
-            const toolRes = await executeReadOnlyTool(toolName, args);
-            sendEvent('tool_result', {
-              id: callId,
-              name: toolName,
-              ok: toolRes.ok,
-              output: toolRes.output,
-              durationMs: Date.now() - t0,
-            });
-            conv.push({ role: 'tool', name: toolName, content: toolRes.output });
+            return { ok: true, streamedAny };
           }
         }
 
-        if (awaitingApproval) {
-          sendEvent('done', {
-            stopReason: 'approval_pending',
-            model: selectedModel,
-            usage: finishUsage(),
-            backups,
-          });
-          return res.end();
+        sendEvent('done', {
+          stopReason: 'max_steps',
+          model: selectedModel,
+          usage: finishUsage(),
+          backups,
+        });
+        return { ok: true, streamedAny };
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          sendEvent('done', { stopReason: 'cancelled', model: selectedModel, usage: finishUsage(), backups });
+          return { ok: true, streamedAny };
         }
+        const detail = err instanceof Error ? err.message : String(err);
+        return {
+          ok: false,
+          streamedAny,
+          errorMessage: `Ollama unavailable at ${baseUrl}: ${detail}`,
+        };
       }
+    };
 
-      sendEvent('done', {
-        stopReason: 'max_steps',
-        model: selectedModel,
-        usage: finishUsage(),
-        backups,
+    // Route Selection (Hybrid Auto vs Explicit) with Local-Only Privacy enforcement
+    let primary: 'ollama' | 'kilo' = requestedBackend === 'kilo' ? 'kilo' : 'ollama';
+    let primaryModel = primary === 'kilo' ? pickKiloModel() : pickOllamaModel();
+    let routeReason =
+      requestedBackend === 'kilo'
+        ? 'Explicit Kilo CLI runtime'
+        : 'Explicit Ollama Native runtime';
+    let fallbackEngine: 'ollama' | 'kilo' | null = null;
+    let fallbackModel = '';
+
+    if (requestedBackend === 'hybrid') {
+      if (requestedModelStr.startsWith('kilo/') && kiloInstalled && privacyMode !== 'local_only') {
+        primary = 'kilo';
+        primaryModel = requestedModelStr;
+        routeReason = 'Hybrid selected Kilo model';
+        if (ollamaReachable) {
+          fallbackEngine = 'ollama';
+          fallbackModel = installedOllamaModels[0] || 'qwen2.5-coder:7b';
+        }
+      } else if (ollamaReachable && installedOllamaModels.length > 0) {
+        primary = 'ollama';
+        primaryModel = pickOllamaModel();
+        routeReason = 'Hybrid local-first (Ollama Native + supervised workspace tools)';
+        if (kiloInstalled && privacyMode !== 'local_only') {
+          fallbackEngine = 'kilo';
+          fallbackModel = 'kilo/kilo-auto/free';
+        }
+      } else if (kiloInstalled && privacyMode !== 'local_only') {
+        primary = 'kilo';
+        primaryModel = requestedModelStr.startsWith('kilo/') ? requestedModelStr : 'kilo/kilo-auto/free';
+        routeReason = 'Hybrid cloud-free fallback (Ollama offline, routing via Kilo CLI)';
+      } else {
+        primary = 'ollama';
+        primaryModel = pickOllamaModel();
+        routeReason =
+          privacyMode === 'local_only'
+            ? 'Local-Only Privacy Mode (cloud fallbacks disabled)'
+            : 'Hybrid local target (neither Ollama nor Kilo CLI responded yet)';
+      }
+    }
+
+    const isPrimaryCloud = primary === 'kilo' && !primaryModel.startsWith('ollama/');
+    if (privacyMode === 'local_only' && isPrimaryCloud) {
+      emitUnified('response_failed', `Blocked cloud model "${primaryModel}" in Local-Only Privacy Mode`);
+      sendEvent('error', {
+        error: `Local-Only Privacy Mode blocked cloud model "${primaryModel}". Select a local Ollama model or switch privacy mode to Standard.`,
       });
+      ACTIVE_CHAT_REQUESTS.delete(requestId);
       return res.end();
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
-        sendEvent('done', { stopReason: 'cancelled', usage: finishUsage(), backups });
-        return res.end();
+    }
+
+    // Secret redaction pass before outbound cloud calls
+    if (isPrimaryCloud || !isLocalEndpointUrl(baseUrl)) {
+      let redactedTotal = 0;
+      for (const m of messages as Array<Record<string, unknown>>) {
+        if (typeof m.content === 'string') {
+          const r = redactSecrets(m.content);
+          if (r.redactedCount > 0) {
+            m.content = r.text;
+            redactedTotal += r.redactedCount;
+          }
+        }
       }
-      const detail = err instanceof Error ? err.message : String(err);
-      sendEvent('error', { error: `Ollama unavailable at ${baseUrl}: ${detail}` });
-      return res.end();
+      if (redactedTotal > 0) {
+        emitUnified('context_ready', `Redacted ${redactedTotal} secret/token pattern(s) before outbound dispatch`);
+      }
+    }
+
+    const locality: 'local' | 'cloud' = isPrimaryCloud ? 'cloud' : 'local';
+    emitUnified('model_selected', `${primary} · ${primaryModel} (${locality})`);
+    sendEvent('route_info', {
+      requestedBackend,
+      activeBackend: primary,
+      model: primaryModel,
+      reason: routeReason,
+      locality,
+      requestId,
+    });
+
+    const firstResult =
+      primary === 'kilo' ? await runKiloEngine(primaryModel) : await runOllamaEngine(primaryModel);
+
+    if (firstResult.ok) {
+      emitUnified(
+        controller.signal.aborted ? 'response_cancelled' : 'response_completed',
+        `${primary} finished in ${Date.now() - streamStartedAt}ms`
+      );
+    } else if (!controller.signal.aborted) {
+      if (
+        requestedBackend === 'hybrid' &&
+        !firstResult.streamedAny &&
+        fallbackEngine
+      ) {
+        const fbLocality: 'local' | 'cloud' =
+          fallbackEngine === 'kilo' && !fallbackModel.startsWith('ollama/') ? 'cloud' : 'local';
+        emitUnified('model_selected', `Fallback -> ${fallbackEngine} · ${fallbackModel}`);
+        sendEvent('route_info', {
+          requestedBackend,
+          activeBackend: fallbackEngine,
+          model: fallbackModel,
+          fallbackFrom: primary,
+          locality: fbLocality,
+          requestId,
+          reason: `Auto-fallback to ${fallbackEngine === 'kilo' ? 'Kilo CLI' : 'Ollama Native'} after ${primary} error`,
+        });
+        const secondResult =
+          fallbackEngine === 'kilo'
+            ? await runKiloEngine(fallbackModel)
+            : await runOllamaEngine(fallbackModel);
+        if (!secondResult.ok) {
+          emitUnified('response_failed', secondResult.errorMessage || 'Fallback failed');
+          sendEvent('error', {
+            error: `${secondResult.errorMessage || 'Fallback failed'}\nPrimary (${primary}) also reported: ${firstResult.errorMessage || 'error'}`,
+          });
+        } else {
+          emitUnified('response_completed', `${fallbackEngine} fallback finished`);
+        }
+      } else {
+        const hint =
+          primary === 'kilo' && !kiloInstalled
+            ? " Install 'kilo' CLI or switch backend to Hybrid Auto / Ollama Native."
+            : primary === 'ollama' && !ollamaReachable
+            ? ' Start `ollama serve` or configure a reachable Ollama URL in Ollama & Kilo (or install Kilo CLI for Hybrid fallback).'
+            : '';
+        emitUnified('response_failed', firstResult.errorMessage || 'Execution failed');
+        sendEvent('error', { error: `${firstResult.errorMessage || 'Execution failed'}${hint}` });
+      }
+    }
+
+    ACTIVE_CHAT_REQUESTS.delete(requestId);
+    if (!res.writableEnded) {
+      res.end();
     }
   });
 

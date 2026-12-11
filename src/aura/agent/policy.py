@@ -150,10 +150,9 @@ _READ_ONLY_PATTERNS = [
 
 # -- Secret patterns for redaction ---------------------------------------
 _SECRET_PATTERNS = [
-    r"sk-[a-zA-Z0-9_-]{20,}",  # OpenAI-style keys
+    r"sk-[a-zA-Z0-9_-]{16,}",  # OpenAI-style keys
     r"sk-ant-[a-zA-Z0-9_-]{10,}",  # Anthropic-style keys
-    r"ghp_[a-zA-Z0-9]{36}",  # GitHub PAT
-    r"ghs_[a-zA-Z0-9]{36}",  # GitHub App token
+    r"gh[pousr]_[a-zA-Z0-9]{20,}",  # GitHub PAT / OAuth / App tokens
     r"AKIA[0-9A-Z]{16}",  # AWS access key
     r"AIza[0-9A-Za-z_-]{35}",  # Google API key
     r"xoxb-[a-zA-Z0-9-]{10,}",  # Slack bot token

@@ -24,6 +24,7 @@ from aura.integrations.kilo_config import (
     default_global_config_path,
     default_project_config_path,
     discover_rules,
+    discover_skills,
     read_rule_file,
     save_rule_file,
 )
@@ -387,6 +388,11 @@ class LocalModelsPanel(QWidget):
         mcp_row.addWidget(self.remove_mcp_btn)
         mcp_row.addStretch()
         kilo_ext_layout.addLayout(mcp_row)
+
+        self.skills_list = QListWidget()
+        self.skills_list.setMinimumHeight(64)
+        self.skills_list.setMaximumHeight(104)
+        kilo_ext_layout.addWidget(self.skills_list)
         layout.addWidget(kilo_ext_group)
 
         self.log = QPlainTextEdit()
@@ -445,8 +451,10 @@ class LocalModelsPanel(QWidget):
             try:
                 root_path = Path(self._workspace_root) if self._workspace_root else None
                 payload["kilo_rules"] = discover_rules(root_path)
+                payload["kilo_skills"] = discover_skills(root_path)
             except Exception:
                 payload["kilo_rules"] = []
+                payload["kilo_skills"] = []
             try:
                 payload["hardware"] = detect_hardware()
             except Exception as exc:
@@ -1413,13 +1421,21 @@ class LocalModelsPanel(QWidget):
 
     def _render_kilo_extensions(self, payload: dict[str, Any]) -> None:
         rules = payload.get("kilo_rules") or []
+        skills = payload.get("kilo_skills") or []
+        mcp_data = payload.get("kilo_mcp") or {}
+        mcp_count = sum(
+            len(mcp_data.get(scope) or {})
+            for scope in ("project", "global")
+            if isinstance(mcp_data.get(scope), dict)
+        )
         if hasattr(self, "kilo_rules_label"):
+            summary_prefix = f"{len(rules)} rules · {len(skills)} skills · {mcp_count} MCP"
             if rules:
-                names = [f"{r.get('scope')}: {r.get('name')}" for r in rules[:6]]
-                extra = f" (+{len(rules) - 6} more)" if len(rules) > 6 else ""
-                self.kilo_rules_label.setText("Active Kilo/AGENTS rules: " + ", ".join(names) + extra)
+                names = [f"{r.get('scope')}: {r.get('name')}" for r in rules[:4]]
+                extra = f" (+{len(rules) - 4} more)" if len(rules) > 4 else ""
+                self.kilo_rules_label.setText(f"Kilo extensions ({summary_prefix}): " + ", ".join(names) + extra)
             else:
-                self.kilo_rules_label.setText("Active Kilo/AGENTS rules: none discovered")
+                self.kilo_rules_label.setText(f"Kilo extensions ({summary_prefix}): no rule files discovered")
         if hasattr(self, "rules_list"):
             self.rules_list.clear()
             for r in rules:
@@ -1436,7 +1452,6 @@ class LocalModelsPanel(QWidget):
                 self.rules_list.addItem("No rule files (.kilorules, AGENTS.md, .kilocode/rules/*.md) found.")
         if hasattr(self, "mcp_list"):
             self.mcp_list.clear()
-            mcp_data = payload.get("kilo_mcp") or {}
             count = 0
             for scope in ("project", "global"):
                 servers = mcp_data.get(scope) or {}
@@ -1458,6 +1473,20 @@ class LocalModelsPanel(QWidget):
                     count += 1
             if count == 0:
                 self.mcp_list.addItem("No MCP servers configured.")
+        if hasattr(self, "skills_list"):
+            self.skills_list.clear()
+            for s in skills:
+                if not isinstance(s, dict):
+                    continue
+                desc = str(s.get("description") or "").strip()
+                label = f"[{s.get('scope', 'project')}] skill: {s.get('name', 'unnamed')}"
+                if desc:
+                    label += f" — {desc[:72]}"
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, s)
+                self.skills_list.addItem(item)
+            if self.skills_list.count() == 0:
+                self.skills_list.addItem("No SKILL.md manifests (.kilocode/skills, .agents/skills) discovered.")
 
     def _resolve_kilo_target_path(self) -> Path | None:
         target_kind = str(self.kilo_target_combo.currentData() or "global")

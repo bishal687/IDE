@@ -1,10 +1,10 @@
-import { Command, Moon, PanelRight, Sun } from 'lucide-react';
-import type { WorkspaceView } from '../types/ide';
+import { Command, Monitor, Moon, PanelRight, Sun } from 'lucide-react';
+import type { ThemeMode, WorkspaceView } from '../types/ide';
 
 interface TopBarProps {
   activeView: WorkspaceView;
   onSelectView: (view: WorkspaceView) => void;
-  theme: 'dark' | 'light';
+  theme: ThemeMode;
   onToggleTheme: () => void;
   onOpenPalette: () => void;
   inspectorOpen?: boolean;
@@ -28,6 +28,13 @@ export function TopBar({
   inspectorOpen,
   onToggleInspector,
 }: TopBarProps) {
+  const themeTitle =
+    theme === 'dark'
+      ? 'Theme: Dark (click for Light)'
+      : theme === 'light'
+      ? 'Theme: Light (click for System)'
+      : 'Theme: System (click for Dark)';
+
   return (
     <header className="kali-panel-3d relative z-20 flex h-12 shrink-0 items-center justify-between gap-6 border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-5">
       {/* Zone 1: Clean single-element brand wordmark */}
@@ -66,7 +73,7 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Zone 3: Theme switcher + Context toggle + Command Palette */}
+      {/* Zone 3: Context toggle + 3-way Theme switcher + Command Palette */}
       <div className="flex items-center gap-2 shrink-0">
         {activeView === 'agent' && onToggleInspector && (
           <button
@@ -87,10 +94,16 @@ export function TopBar({
         <button
           type="button"
           onClick={onToggleTheme}
-          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={themeTitle}
           className="kali-card-3d flex h-8 w-8 items-center justify-center rounded-md border border-[var(--kali-border)] text-[var(--kali-text-muted)] hover:border-[var(--kali-border-strong)] hover:text-[var(--kali-text)] shrink-0"
         >
-          {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          {theme === 'dark' ? (
+            <Moon className="h-3.5 w-3.5" />
+          ) : theme === 'light' ? (
+            <Sun className="h-3.5 w-3.5" />
+          ) : (
+            <Monitor className="h-3.5 w-3.5" />
+          )}
         </button>
 
         <button

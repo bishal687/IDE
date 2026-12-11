@@ -1,6 +1,8 @@
 export type WorkspaceView = 'agent' | 'editor' | 'spatial' | 'models' | 'history';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type PrivacyMode = 'local_only' | 'standard';
 export type SidebarTab = 'files' | 'search' | 'git';
-export type ChatBackend = 'ollama' | 'kilo';
+export type ChatBackend = 'hybrid' | 'ollama' | 'kilo';
 export type AgentMode = 'code' | 'plan' | 'ask' | 'debug';
 export type AgentRole =
   | 'code'
@@ -18,6 +20,15 @@ export type ModelRoleKey =
   | 'documentation';
 
 export type RoleModelsMap = Partial<Record<ModelRoleKey, string>>;
+
+export interface DiagnosticItem {
+  file: string;
+  line: number;
+  col?: number;
+  severity: 'error' | 'warning';
+  message: string;
+  code?: string;
+}
 
 export interface TreeEntry {
   name: string;
@@ -126,6 +137,21 @@ export interface ToolValidationRecord {
   checkedAt: string;
 }
 
+export interface ModelCapabilityReport {
+  model: string;
+  checkedAt: string;
+  latencyMs: number;
+  basicChat: boolean;
+  streaming: boolean;
+  structuredOutput: boolean;
+  toolCalling: boolean;
+  toolContinuation: boolean;
+  contextLength?: number;
+  family?: string;
+  quantization?: string;
+  error?: string;
+}
+
 export interface KiloRule {
   scope: string;
   name: string;
@@ -133,6 +159,14 @@ export interface KiloRule {
   relPath: string;
   preview: string;
   content: string;
+}
+
+export interface KiloSkill {
+  scope: 'project' | 'global';
+  name: string;
+  description: string;
+  path: string;
+  relPath: string;
 }
 
 export interface KiloMcpServer {
@@ -153,6 +187,7 @@ export interface KiloStatus {
   defaultModel: string | null;
   mcpServers: KiloMcpServer[];
   rules: KiloRule[];
+  skills?: KiloSkill[];
   cli?: {
     installed: boolean;
     version: string | null;
@@ -163,6 +198,54 @@ export interface KiloStatus {
     ollamaModels?: string[];
     otherModels?: string[];
   };
+}
+
+export interface ToolRegistryEntry {
+  name: string;
+  scope: 'read' | 'write' | 'verify';
+  description: string;
+  requiredArgs: string[];
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  action: string;
+  target: string;
+  ok: boolean;
+  detail: string;
+}
+
+export type UnifiedEventType =
+  | 'request_started'
+  | 'model_selected'
+  | 'context_preparing'
+  | 'context_ready'
+  | 'thinking_started'
+  | 'thinking_delta'
+  | 'response_delta'
+  | 'tool_call_requested'
+  | 'permission_requested'
+  | 'tool_call_started'
+  | 'tool_call_completed'
+  | 'tool_call_failed'
+  | 'file_changed'
+  | 'diff_created'
+  | 'verification_started'
+  | 'verification_completed'
+  | 'usage_updated'
+  | 'response_completed'
+  | 'response_cancelled'
+  | 'response_failed';
+
+export interface UnifiedStreamEvent {
+  id: string;
+  requestId: string;
+  sessionId?: string;
+  messageId?: string;
+  type: UnifiedEventType;
+  timestamp: string;
+  detail?: string;
 }
 
 export interface ToolCardItem {
@@ -182,6 +265,22 @@ export interface BackupSnapshot {
   previousContent: string;
 }
 
+export interface RouteInfo {
+  requestedBackend: ChatBackend;
+  activeBackend: 'ollama' | 'kilo';
+  model: string;
+  reason: string;
+  locality?: 'local' | 'cloud';
+  requestId?: string;
+  fallbackFrom?: 'ollama' | 'kilo';
+}
+
+export interface PlanStepItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  priority?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'error';
@@ -189,6 +288,10 @@ export interface ChatMessage {
   thinking?: string;
   tools?: ToolCardItem[];
   backups?: BackupSnapshot[];
+  planSteps?: PlanStepItem[];
+  routeInfo?: RouteInfo;
+  events?: UnifiedStreamEvent[];
+  mode?: AgentMode;
   timestamp: string;
   model?: string;
   usage?: {
@@ -203,7 +306,7 @@ export interface ContextAttachment {
   id: string;
   label: string;
   path?: string;
-  kind?: 'file' | 'diff' | 'tree' | 'rules' | 'selection';
+  kind?: 'file' | 'diff' | 'tree' | 'rules' | 'selection' | 'diagnostics';
   content: string;
 }
 
@@ -216,6 +319,7 @@ export interface WorkspaceContextSummary {
   keyFiles: string[];
   rulesCount: number;
   mcpCount: number;
+  skillsCount?: number;
 }
 
 export interface WorkspaceCommandResult {
@@ -225,6 +329,7 @@ export interface WorkspaceCommandResult {
   durationMs: number;
   stdout: string;
   stderr: string;
+  diagnostics?: DiagnosticItem[];
 }
 
 export interface ChatSession {
@@ -236,4 +341,7 @@ export interface ChatSession {
   model: string;
   backend: ChatBackend;
   messages: ChatMessage[];
+  pinned?: boolean;
+  archived?: boolean;
+  privacyMode?: PrivacyMode;
 }

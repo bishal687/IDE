@@ -1,15 +1,20 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  Check,
   FileCode2,
   FilePlus,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   Minus,
   Paperclip,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type { GitStatusState, SearchHit, SidebarTab, TreeEntry } from '../types/ide';
 
@@ -20,7 +25,9 @@ interface SidebarExplorerProps {
   attachedPaths?: string[];
   onOpenFile: (path: string) => void;
   onAttachFile?: (path: string) => void;
-  onCreateFile: (path: string) => Promise<void>;
+  onCreateFile: (path: string, type?: 'file' | 'dir') => Promise<void>;
+  onRenameEntry?: (fromPath: string, toPath: string) => Promise<void>;
+  onDeleteEntry?: (path: string) => Promise<void>;
   gitStatus: GitStatusState;
   onRefreshGit: () => void;
   onOpenDiff: (path?: string) => void;
@@ -37,6 +44,8 @@ export function SidebarExplorer({
   onOpenFile,
   onAttachFile,
   onCreateFile,
+  onRenameEntry,
+  onDeleteEntry,
   gitStatus,
   onRefreshGit,
   onOpenDiff,
@@ -51,8 +60,12 @@ export function SidebarExplorer({
     docs: true,
   });
   const [fileFilter, setFileFilter] = useState('');
-  const [newFileOpen, setNewFileOpen] = useState(false);
-  const [newFilePath, setNewFilePath] = useState('');
+  const [createType, setCreateType] = useState<'file' | 'dir' | null>(null);
+  const [newEntryPath, setNewEntryPath] = useState('');
+
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
@@ -60,6 +73,14 @@ export function SidebarExplorer({
 
   const [commitMessage, setCommitMessage] = useState('');
   const [committing, setCommitting] = useState(false);
+
+  const gitStatusByPath = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of gitStatus.entries) {
+      map.set(entry.path, entry.status || 'M');
+    }
+    return map;
+  }, [gitStatus.entries]);
 
   const runSearch = async () => {
     const q = searchQuery.trim();
@@ -79,12 +100,24 @@ export function SidebarExplorer({
     }
   };
 
-  const submitNewFile = async () => {
-    const p = newFilePath.trim();
-    if (!p) return;
-    await onCreateFile(p);
-    setNewFilePath('');
-    setNewFileOpen(false);
+  const submitNewEntry = async () => {
+    const p = newEntryPath.trim();
+    if (!p || !createType) return;
+    await onCreateFile(p, createType);
+    setNewEntryPath('');
+    setCreateType(null);
+  };
+
+  const submitRename = async () => {
+    if (!renamingPath || !onRenameEntry) return;
+    const to = renameDraft.trim();
+    if (!to || to === renamingPath) {
+      setRenamingPath(null);
+      return;
+    }
+    await onRenameEntry(renamingPath, to);
+    setRenamingPath(null);
+    setRenameDraft('');
   };
 
   const submitCommit = async () => {
@@ -107,31 +140,112 @@ export function SidebarExplorer({
         const childViews = node.children ? renderNodes(node.children, depth + 1) : null;
         return (
           <div key={node.path}>
-            <button
-              type="button"
-              onClick={() =>
-                setExpandedDirs((prev) => ({ ...prev, [node.path]: !prev[node.path] }))
-              }
+            <div
               style={{ paddingLeft: `${depth * 12 + 8}px` }}
-              className="flex w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-xs text-[var(--kali-text-muted)] transition-colors hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]"
+              className="group flex w-full items-center gap-1 rounded-md py-1 pr-1.5 text-xs text-[var(--kali-text-muted)] transition-colors hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]"
             >
-              {isOpen ? (
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--kali-accent-soft)]" />
-              ) : (
-                <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--kali-text-faint)]" />
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedDirs((prev) => ({ ...prev, [node.path]: !prev[node.path] }))
+                }
+                className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left"
+              >
+                {isOpen ? (
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--kali-accent-soft)]" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--kali-text-faint)]" />
+                )}
+                <span className="truncate">{node.name}</span>
+              </button>
+              {onDeleteEntry && (
+                confirmDeletePath === node.path ? (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onDeleteEntry(node.path);
+                        setConfirmDeletePath(null);
+                      }}
+                      className="rounded bg-[var(--kali-error)] px-1 py-0.5 text-[10px] font-medium text-white"
+                    >
+                      Del
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePath(null)}
+                      className="rounded p-0.5 text-[var(--kali-text-faint)] hover:text-[var(--kali-text)]"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeletePath(node.path)}
+                    title="Delete folder"
+                    className="shrink-0 rounded p-0.5 text-[var(--kali-text-faint)] opacity-0 group-hover:opacity-100 hover:text-[var(--kali-error)]"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                  </button>
+                )
               )}
-              <span className="truncate">{node.name}</span>
-            </button>
+            </div>
             {isOpen && childViews}
           </div>
         );
       }
+
       if (q && !node.path.toLowerCase().includes(q)) return null;
       const selected = activeFilePath === node.path;
       const isAttached = Boolean(attachedPaths?.includes(node.path));
+      const gitBadge = gitStatusByPath.get(node.path);
+
+      if (renamingPath === node.path) {
+        return (
+          <div
+            key={node.path}
+            style={{ paddingLeft: `${depth * 12 + 12}px` }}
+            className="flex items-center gap-1 py-1 pr-1.5"
+          >
+            <input
+              autoFocus
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void submitRename();
+                else if (e.key === 'Escape') setRenamingPath(null);
+              }}
+              className="min-w-0 flex-1 rounded border border-[var(--kali-accent)] bg-[var(--kali-surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--kali-text)] outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => void submitRename()}
+              className="rounded p-0.5 text-[var(--kali-success)]"
+              title="Confirm rename"
+            >
+              <Check className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setRenamingPath(null)}
+              className="rounded p-0.5 text-[var(--kali-text-faint)]"
+              title="Cancel"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        );
+      }
+
       return (
         <div
           key={node.path}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData('application/x-kali-path', node.path);
+            e.dataTransfer.effectAllowed = 'copy';
+          }}
           style={{ paddingLeft: `${depth * 12 + 12}px` }}
           className={`group flex w-full items-center gap-1 rounded-md py-1 pr-1.5 text-xs transition-colors ${
             selected
@@ -147,6 +261,14 @@ export function SidebarExplorer({
             <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--kali-text-faint)]" />
             <span className="truncate">{node.name}</span>
           </button>
+          {gitBadge && (
+            <span
+              title={`Git status: ${gitBadge}`}
+              className="shrink-0 font-mono text-[10px] font-semibold text-[var(--kali-warning)]"
+            >
+              {gitBadge}
+            </span>
+          )}
           {onAttachFile && (
             <button
               type="button"
@@ -160,6 +282,51 @@ export function SidebarExplorer({
             >
               <Paperclip className="h-3 w-3" />
             </button>
+          )}
+          {onRenameEntry && (
+            <button
+              type="button"
+              onClick={() => {
+                setRenamingPath(node.path);
+                setRenameDraft(node.path);
+              }}
+              title="Rename / Move file"
+              className="shrink-0 rounded p-0.5 text-[var(--kali-text-faint)] opacity-0 group-hover:opacity-100 hover:text-[var(--kali-text)]"
+            >
+              <Pencil className="h-2.5 w-2.5" />
+            </button>
+          )}
+          {onDeleteEntry && (
+            confirmDeletePath === node.path ? (
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onDeleteEntry(node.path);
+                    setConfirmDeletePath(null);
+                  }}
+                  className="rounded bg-[var(--kali-error)] px-1 py-0.5 text-[10px] font-medium text-white"
+                >
+                  Del
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeletePath(null)}
+                  className="rounded p-0.5 text-[var(--kali-text-faint)] hover:text-[var(--kali-text)]"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeletePath(node.path)}
+                title="Delete file"
+                className="shrink-0 rounded p-0.5 text-[var(--kali-text-faint)] opacity-0 group-hover:opacity-100 hover:text-[var(--kali-error)]"
+              >
+                <Trash2 className="h-2.5 w-2.5" />
+              </button>
+            )
           )}
         </div>
       );
@@ -203,34 +370,46 @@ export function SidebarExplorer({
             <span className="truncate text-xs font-semibold text-[var(--kali-text)]">
               {rootName}
             </span>
-            <button
-              type="button"
-              onClick={() => setNewFileOpen((v) => !v)}
-              title="New file"
-              className="rounded p-1 text-[var(--kali-text-muted)] hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]"
-            >
-              <FilePlus className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setCreateType((cur) => (cur === 'file' ? null : 'file'))}
+                title="New file"
+                className="rounded p-1 text-[var(--kali-text-muted)] hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]"
+              >
+                <FilePlus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateType((cur) => (cur === 'dir' ? null : 'dir'))}
+                title="New folder"
+                className="rounded p-1 text-[var(--kali-text-muted)] hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
-          {newFileOpen && (
+          {createType && (
             <div className="border-b border-[var(--kali-border)] bg-[var(--kali-surface-alt)] p-2">
               <div className="flex gap-1.5">
                 <input
-                  value={newFilePath}
-                  onChange={(e) => setNewFilePath(e.target.value)}
+                  autoFocus
+                  value={newEntryPath}
+                  onChange={(e) => setNewEntryPath(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') void submitNewFile();
+                    if (e.key === 'Enter') void submitNewEntry();
+                    else if (e.key === 'Escape') setCreateType(null);
                   }}
-                  placeholder="path/to/file.py"
+                  placeholder={createType === 'dir' ? 'src/new_folder' : 'path/to/file.ts'}
                   className="min-w-0 flex-1 rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2 py-1 text-xs text-[var(--kali-text)] outline-none focus:border-[var(--kali-accent)]"
                 />
                 <button
                   type="button"
-                  onClick={() => void submitNewFile()}
+                  onClick={() => void submitNewEntry()}
                   className="rounded bg-[var(--kali-accent)] px-2.5 py-1 text-xs font-medium text-white"
                 >
-                  Create
+                  {createType === 'dir' ? 'Add' : 'Create'}
                 </button>
               </div>
             </div>
