@@ -3,13 +3,16 @@ from __future__ import annotations
 
 from aura.integrations.git import GitAdapter, GitStatusEntry
 from aura.ui.qt import (
+    QColor,
     QFont,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QSyntaxHighlighter,
     Qt,
+    QTextCharFormat,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -17,6 +20,46 @@ from aura.ui.qt import (
 )
 from aura.ui.theme.tokens import DARK as DEFAULT_TOKENS
 from aura.ui.widgets.primitives import SectionHeader
+
+
+class _DiffHighlighter(QSyntaxHighlighter):
+    """Colors unified diff headers, hunk markers, additions, and deletions."""
+
+    def __init__(self, document, tokens: dict) -> None:
+        super().__init__(document)
+        self._tokens = tokens
+
+    def set_tokens(self, tokens: dict) -> None:
+        self._tokens = tokens
+        self.rehighlight()
+
+    def highlightBlock(self, text: str) -> None:  # noqa: N802 (Qt API)
+        if not text:
+            return
+        fmt = QTextCharFormat()
+        if text.startswith(("diff --git", "index ", "--- ", "+++ ")):
+            fmt.setForeground(QColor(self._tokens["text_muted"]))
+            fmt.setFontWeight(QFont.Weight.Bold)
+            self.setFormat(0, len(text), fmt)
+        elif text.startswith("@@"):
+            fmt.setForeground(QColor(self._tokens["accent_soft"]))
+            fmt.setFontWeight(QFont.Weight.Bold)
+            bg = QColor(self._tokens["accent"])
+            bg.setAlpha(28)
+            fmt.setBackground(bg)
+            self.setFormat(0, len(text), fmt)
+        elif text.startswith("+"):
+            fmt.setForeground(QColor(self._tokens["success"]))
+            bg = QColor(self._tokens["success"])
+            bg.setAlpha(24)
+            fmt.setBackground(bg)
+            self.setFormat(0, len(text), fmt)
+        elif text.startswith("-"):
+            fmt.setForeground(QColor(self._tokens["error"]))
+            bg = QColor(self._tokens["error"])
+            bg.setAlpha(24)
+            fmt.setBackground(bg)
+            self.setFormat(0, len(text), fmt)
 
 
 class GitPanel(QWidget):
@@ -34,6 +77,8 @@ class GitPanel(QWidget):
             f"QPlainTextEdit {{ background:{tokens['editor_bg']}; color:{tokens['text']}; "
             f"border:1px solid {tokens['border']}; border-radius:8px; padding:10px; }}"
         )
+        if hasattr(self, "_diff_highlighter"):
+            self._diff_highlighter.set_tokens(tokens)
         self.refresh()
 
     def _build_ui(self) -> None:
@@ -79,6 +124,7 @@ class GitPanel(QWidget):
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.diff_view.setFont(font)
         self.diff_view.setPlaceholderText("Select a changed file to view its diff.")
+        self._diff_highlighter = _DiffHighlighter(self.diff_view.document(), self._tokens)
         splitter.addWidget(self.diff_view)
         splitter.setSizes([200, 300])
 

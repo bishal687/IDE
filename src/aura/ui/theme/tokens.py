@@ -231,7 +231,7 @@ PANEL = {
 }
 LAYOUT = {"min_window_width": 1280, "min_window_height": 760}
 BREAKPOINTS = {"compact": 680, "tablet": 900, "laptop": 1280, "desktop": 1600}
-FONT_STACK = '"Inter", "Segoe UI Variable", "Segoe UI", system-ui'
+FONT_STACK = '"Plus Jakarta Sans", "DM Sans", "Segoe UI Variable", "Segoe UI", system-ui'
 MONO_STACK = '"JetBrains Mono", "Cascadia Code", "Fira Code", "Consolas", monospace'
 TYPE_SCALE: dict[str, dict[str, int | str]] = {
     "display": {"size": 17, "weight": 700},
@@ -310,6 +310,8 @@ def build_qss(theme: str = "dark") -> str:
     is_light = theme == "light"
 
     primary_fg = "#061018" if is_cyber else "#ffffff"
+    top_bevel = _rgba("#ffffff", 0.08) if not is_light else _rgba("#ffffff", 0.90)
+    top_bevel_strong = _rgba("#ffffff", 0.14) if not is_light else _rgba("#ffffff", 0.95)
     accent_tint = _rgba(t["accent"], 0.14)
     accent_subtle = _rgba(t["accent"], 0.08)
     success_tint = _rgba(t["success"], 0.12)
@@ -628,7 +630,7 @@ QTabBar::tab {{
     font-weight: 500;
 }}
 QTabBar::tab:selected {{
-    background: {t["bg"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:1 {t["bg"]});
     color: {t["text"]};
     border-bottom: 2px solid {t["accent"]};
     font-weight: 600;
@@ -644,9 +646,10 @@ QTabBar::close-button {{
 
 /* Buttons — default, primary, secondary, danger */
 QPushButton {{
-    background-color: {t["surface_alt"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_hover"]}, stop:1 {t["surface_alt"]});
     color: {t["text"]};
     border: 1px solid {t["border"]};
+    border-top-color: {t["border_strong"]};
     padding: 6px 14px;
     border-radius: {RADIUS["md"]}px;
     font-weight: 500;
@@ -654,11 +657,12 @@ QPushButton {{
     min-height: 20px;
 }}
 QPushButton:hover {{
-    background-color: {t["surface_hover"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_hover"]}, stop:1 {t["surface_hover"]});
     border-color: {t["border_strong"]};
 }}
 QPushButton:pressed {{
-    background-color: {t["surface"]};
+    background: {t["surface"]};
+    border-top-color: {t["border"]};
 }}
 QPushButton:focus, QToolButton:focus {{
     border-color: {t["accent"]};
@@ -760,10 +764,11 @@ QHeaderView::section {{
     text-transform: uppercase;
 }}
 
-/* Group box — modern bordered card */
+/* Group box — modern beveled card */
 QGroupBox {{
-    background: {t["surface"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:0.18 {t["surface"]}, stop:1 {t["panel"]});
     border: 1px solid {t["border"]};
+    border-top-color: {t["border_strong"]};
     border-radius: {RADIUS["lg"]}px;
     margin-top: 14px;
     padding: 18px 14px 14px 14px;
@@ -889,7 +894,7 @@ QPushButton#contextFile {{
 
 /* Panel toolbars & filter bars */
 QWidget#panelToolbar, QWidget#terminalSessionBar, QWidget#explorerFilterBar, QWidget#find_bar {{
-    background: {t["sidebar"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface"]}, stop:1 {t["sidebar"]});
     border-bottom: 1px solid {t["border"]};
 }}
 QWidget#terminalInputRow {{
@@ -902,7 +907,7 @@ QWidget#chatPanel {{
     background: {t["bg"]};
 }}
 QFrame#chatHeaderBar {{
-    background: {t["sidebar"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface"]}, stop:1 {t["sidebar"]});
     border-bottom: 1px solid {t["border"]};
     border-radius: 0px;
 }}
@@ -919,8 +924,9 @@ QFrame#kiloBanner[state="ok"] {{ border-color: {t["success"]}; }}
 
 /* Tool, Thought & Plan cards */
 QFrame#toolCard {{
-    background: {t["chat_tool_bg"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:1 {t["chat_tool_bg"]});
     border: 1px solid {t["chat_tool_border"]};
+    border-top-color: {top_bevel};
     border-radius: {RADIUS["md"]}px;
 }}
 QFrame#toolCard[state="run"] {{
@@ -935,8 +941,9 @@ QFrame#toolCard[state="fail"] {{
     background: {error_tint};
 }}
 QFrame#thoughtCard {{
-    background: {t["surface_alt"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:1 {t["panel"]});
     border: 1px solid {_rgba(t["accent"], 0.32)};
+    border-top-color: {top_bevel};
     border-radius: {RADIUS["md"]}px;
 }}
 QLabel#toolCardBadge {{
@@ -966,8 +973,9 @@ QPlainTextEdit#toolCardBody {{
 
 /* Plan card */
 QFrame#planCard {{
-    background: {t["surface"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:1 {t["surface"]});
     border: 1px solid {t["accent_border"]};
+    border-top-color: {top_bevel_strong};
     border-radius: {RADIUS["md"]}px;
 }}
 QLabel#planStepRow {{
@@ -1051,13 +1059,14 @@ QPushButton#compactButton:hover {{
     border-color: {t["border_strong"]};
 }}
 QPushButton#compactButton[primary="true"] {{
-    background: {t["accent"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["accent_soft"]}, stop:1 {t["accent"]});
     color: {primary_fg};
-    border-color: transparent;
+    border: 1px solid {t["accent_border"]};
+    border-top-color: {_rgba("#ffffff", 0.28)};
     font-weight: 600;
 }}
 QPushButton#compactButton[primary="true"]:hover {{
-    background: {t["accent_soft"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["accent_soft"]}, stop:1 {t["accent_soft"]});
 }}
 QPushButton#compactButton[secondary="true"] {{
     background: transparent;
@@ -1351,8 +1360,9 @@ QLabel#contextNote {{
 
 /* Cards */
 QFrame#emptyStateCard, QFrame#welcomeCard {{
-    background: {t["surface"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:0.35 {t["surface"]}, stop:1 {t["panel"]});
     border: 1px solid {t["border"]};
+    border-top-color: {t["border_strong"]};
     border-radius: {RADIUS["lg"]}px;
 }}
 QFrame#resultCard, QFrame#taskCard, QFrame#approvalCard {{
@@ -1406,8 +1416,9 @@ QLabel#approvalTitle {{
 
 /* Activity rows */
 QFrame#activityRow {{
-    background: {t["surface"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:1 {t["surface"]});
     border: 1px solid {t["border"]};
+    border-top-color: {top_bevel};
     border-radius: {RADIUS["md"]}px;
 }}
 QLabel#activityTitle {{
@@ -1541,6 +1552,7 @@ QLabel#toolSummary {{
 QFrame#codeBlock {{
     background: {t["surface_alt"]};
     border: 1px solid {t["border"]};
+    border-top-color: {t["border_strong"]};
     border-radius: {RADIUS["md"]}px;
 }}
 QLabel#codeBlockTitle {{

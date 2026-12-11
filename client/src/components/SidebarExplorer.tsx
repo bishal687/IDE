@@ -6,6 +6,7 @@ import {
   FolderOpen,
   GitBranch,
   Minus,
+  Paperclip,
   Plus,
   RefreshCw,
   Search,
@@ -16,7 +17,9 @@ interface SidebarExplorerProps {
   rootName: string;
   tree: TreeEntry[];
   activeFilePath: string | null;
+  attachedPaths?: string[];
   onOpenFile: (path: string) => void;
+  onAttachFile?: (path: string) => void;
   onCreateFile: (path: string) => Promise<void>;
   gitStatus: GitStatusState;
   onRefreshGit: () => void;
@@ -30,7 +33,9 @@ export function SidebarExplorer({
   rootName,
   tree,
   activeFilePath,
+  attachedPaths,
   onOpenFile,
+  onAttachFile,
   onCreateFile,
   gitStatus,
   onRefreshGit,
@@ -123,21 +128,40 @@ export function SidebarExplorer({
       }
       if (q && !node.path.toLowerCase().includes(q)) return null;
       const selected = activeFilePath === node.path;
+      const isAttached = Boolean(attachedPaths?.includes(node.path));
       return (
-        <button
+        <div
           key={node.path}
-          type="button"
-          onClick={() => onOpenFile(node.path)}
           style={{ paddingLeft: `${depth * 12 + 12}px` }}
-          className={`flex w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-xs transition-colors ${
+          className={`group flex w-full items-center gap-1 rounded-md py-1 pr-1.5 text-xs transition-colors ${
             selected
               ? 'bg-[var(--kali-selection)] font-medium text-[var(--kali-text)]'
               : 'text-[var(--kali-text-muted)] hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]'
           }`}
         >
-          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--kali-text-faint)]" />
-          <span className="truncate">{node.name}</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => onOpenFile(node.path)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left"
+          >
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--kali-text-faint)]" />
+            <span className="truncate">{node.name}</span>
+          </button>
+          {onAttachFile && (
+            <button
+              type="button"
+              onClick={() => onAttachFile(node.path)}
+              title={isAttached ? 'Attached in chat context' : 'Attach file to chat context'}
+              className={`shrink-0 rounded p-0.5 transition-opacity ${
+                isAttached
+                  ? 'text-[var(--kali-accent-soft)] opacity-100'
+                  : 'text-[var(--kali-text-faint)] opacity-0 group-hover:opacity-100 hover:text-[var(--kali-text)]'
+              }`}
+            >
+              <Paperclip className="h-3 w-3" />
+            </button>
+          )}
+        </div>
       );
     });
   };

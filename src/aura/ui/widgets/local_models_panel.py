@@ -172,6 +172,12 @@ class LocalModelsPanel(QWidget):
         self.adopt_btn.clicked.connect(self.adopt_external_service)
         self.clear_state_btn = QPushButton("Clear stale state")
         self.clear_state_btn.clicked.connect(self.clear_stale_state)
+        self.use_free_kilo_btn = QPushButton("Use Free Kilo")
+        self.use_free_kilo_btn.setToolTip("Route chat to Kilo CLI zero-cost free model")
+        self.use_free_kilo_btn.clicked.connect(self._use_free_kilo)
+        self.use_best_local_btn = QPushButton("Select Best Local")
+        self.use_best_local_btn.setToolTip("Select the best compatible installed Ollama coding model")
+        self.use_best_local_btn.clicked.connect(self._select_best_local)
         for b in (
             self.refresh_btn,
             self.start_btn,
@@ -179,9 +185,16 @@ class LocalModelsPanel(QWidget):
             self.install_help_btn,
             self.adopt_btn,
             self.clear_state_btn,
+            self.use_free_kilo_btn,
+            self.use_best_local_btn,
         ):
             b.setObjectName("compactButton")
-            b.setProperty("danger" if b is self.stop_btn else "secondary", True)
+            if b is self.stop_btn:
+                b.setProperty("danger", True)
+            elif b is self.use_free_kilo_btn:
+                b.setProperty("primary", True)
+            else:
+                b.setProperty("secondary", True)
             row.addWidget(b)
         row.addStretch()
         status_layout.addLayout(row)
@@ -571,7 +584,8 @@ class LocalModelsPanel(QWidget):
         )
         self.rec_list.clear()
         for rec in recommend_profiles(hw):
-            label = f"[{rec['fit_status']}] {rec['label']}"
+            size_txt = f" · {rec['disk_gb']} GB" if rec.get("disk_gb") else ""
+            label = f"[{rec['fit_status']}] {rec['label']}{size_txt}"
             if rec.get("fit_reasons"):
                 label += " — " + "; ".join(rec["fit_reasons"][:2])
             item = QListWidgetItem(label)
@@ -595,6 +609,48 @@ class LocalModelsPanel(QWidget):
             self.log_line(f"Selected model: {name}")
             self.model_selected.emit(name)
             self.status_changed.emit(f"model:{name}")
+
+    def _use_free_kilo(self) -> None:
+        free_model = "kilo/kilo-auto/free"
+        self.log_line(f"Quick-selected Free Kilo model: {free_model}")
+        self.model_selected.emit(free_model)
+        self.status_changed.emit(f"model:{free_model}")
+
+    def _select_best_local(self) -> None:
+        installed: list[str] = []
+        for idx in range(self.models_list.count()):
+            it = self.models_list.item(idx)
+            data = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+            if isinstance(data, dict):
+                m_name = str(data.get("name") or data.get("model") or "")
+                if m_name:
+                    installed.append(m_name)
+        if not installed:
+            QMessageBox.information(
+                self,
+                "Best local model",
+                "No local Ollama models are installed yet. Select a compatible profile below and click Download.",
+            )
+            return
+        try:
+            hw = detect_hardware()
+            compatible_ids = [
+                r["id"]
+                for r in recommend_profiles(hw)
+                if r.get("fit_status") == "compatible"
+            ]
+        except Exception:
+            compatible_ids = []
+        chosen = next((cid for cid in compatible_ids if cid in installed), installed[0])
+        for idx in range(self.models_list.count()):
+            it = self.models_list.item(idx)
+            data = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+            if isinstance(data, dict) and str(data.get("name") or data.get("model") or "") == chosen:
+                self.models_list.setCurrentItem(it)
+                break
+        self.log_line(f"Quick-selected best local Ollama model: {chosen}")
+        self.model_selected.emit(chosen)
+        self.status_changed.emit(f"model:{chosen}")
 
     def apply_role(self, role: str) -> None:
         name = self._selected_model_name() or self.pull_name.text().strip()

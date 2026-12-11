@@ -27,12 +27,15 @@ import type {
   ChatMessage,
   ContextAttachment,
   KiloStatus,
+  ModelRoleKey,
   OllamaStatus,
   OpenTab,
   PermissionMode,
+  RoleModelsMap,
   ToolCardItem,
 } from '../types/ide';
 import { splitMarkdownSegments, tokenizeInlineMarkdown } from '../utils/markdown';
+import { syntaxClassForKind, tokenizeCodeLine } from '../utils/syntax';
 
 interface ChatAgentPaneProps {
   ollamaBaseUrl: string;
@@ -41,6 +44,13 @@ interface ChatAgentPaneProps {
   activeTab: OpenTab | null;
   workspaceRootName: string;
   workspaceSummary: string;
+  attachments: ContextAttachment[];
+  onAttachQuick: (kind: 'active_file' | 'git_diff' | 'tree' | 'kilo_rules') => Promise<void>;
+  onRemoveAttachment: (id: string) => void;
+  onClearAttachments: () => void;
+  roleModels: RoleModelsMap;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
   backend: ChatBackend;
   onChangeBackend: (backend: ChatBackend) => void;
   model: string;
@@ -194,6 +204,13 @@ export function ChatAgentPane({
   activeTab,
   workspaceRootName,
   workspaceSummary,
+  attachments,
+  onAttachQuick,
+  onRemoveAttachment,
+  onClearAttachments,
+  roleModels,
+  inspectorOpen,
+  onToggleInspector,
   backend,
   onChangeBackend,
   model,
@@ -216,7 +233,6 @@ export function ChatAgentPane({
   onConsumeQueuedPrompt,
 }: ChatAgentPaneProps) {
   const [composer, setComposer] = useState('');
-  const [attachments, setAttachments] = useState<ContextAttachment[]>([]);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [customModelOpen, setCustomModelOpen] = useState(false);
@@ -240,19 +256,43 @@ export function ChatAgentPane({
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  const availableModels = useMemo(() => {
-    if (backend === 'kilo') {
-      const cliModels = kiloStatus?.cli?.models ?? [];
-      const ollamaPrefixed = (ollamaStatus?.models ?? [])
-        .map((m) => m.name || m.model || '')
-        .filter(Boolean)
-        .map((n) => `ollama/${n}`);
-      return Array.from(new Set([...cliModels, ...ollamaPrefixed]));
-    }
-    return (ollamaStatus?.models ?? [])
+  const modelGroups = useMemo(() => {
+    const installedOllama = (ollamaStatus?.models ?? [])
       .map((m) => m.name || m.model || '')
       .filter(Boolean);
+    const kiloFree = kiloStatus?.cli?.freeModels ?? [];
+    const kiloOllama = kiloStatus?.cli?.ollamaModels ?? [];
+    const kiloOther = kiloStatus?.cli?.otherModels ?? [];
+
+    if (backend === 'kilo') {
+      const mergedOllama = Array.from(
+        new Set([...kiloOllama, ...installedOllama.map((n) => `ollama/${n}`)])
+      );
+      const all = Array.from(new Set([...kiloFree, ...mergedOllama, ...kiloOther]));
+      return {
+        kiloFree,
+        ollama: mergedOllama,
+        other: kiloOther,
+        all,
+      };
+    }
+
+    return {
+      kiloFree: [] as string[],
+      ollama: installedOllama,
+      other: [] as string[],
+      all: installedOllama,
+    };
   }, [backend, kiloStatus, ollamaStatus]);
+
+  const activeRoleKey: ModelRoleKey = useMemo(() => {
+    if (role === 'code_review') return 'code_review';
+    if (role === 'documentation') return 'documentation';
+    if (mode === 'ask') return 'fast_assistant';
+    return 'coding_agent';
+  }, [mode, role]);
+
+  const mappedRoleModel = roleModels[activeRoleKey]?.trim() || '';
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -261,64 +301,17 @@ export function ChatAgentPane({
   useEffect(() => {
     if (!externalQueuedPrompt) return;
     if (externalQueuedPrompt.role) onChangeRole(externalQueuedPrompt.role);
-    if (externalQueuedPrompt.attachment) {
-      setAttachments((prev) => {
-        const filtered = prev.filter((a) => a.label !== externalQueuedPrompt.attachment?.label);
-        return [...filtered, externalQueuedPrompt.attachment!];
-      });
-    }
     setComposer(externalQueuedPrompt.text);
     onConsumeQueuedPrompt();
   }, [externalQueuedPrompt, onChangeRole, onConsumeQueuedPrompt]);
 
   const addContextAttachment = async (kind: 'active_file' | 'git_diff' | 'tree' | 'kilo_rules') => {
     setContextMenuOpen(false);
-    if (kind === 'active_file') {
-      if (!activeTab) {
-        setStatusNotice('Open a file in the editor first to attach it.');
-        return;
-      }
-      const id = `ctx-file-${activeTab.path}`;
-      const content = `File: ${activeTab.path}\n\`\`\`\n${activeTab.content.slice(0, 12000)}\n\`\`\``;
-      setAttachments((prev) => [
-        ...prev.filter((a) => a.id !== id),
-        { id, label: activeTab.name, content },
-      ]);
+    if (kind === 'active_file' && !activeTab) {
+      setStatusNotice('Open a file in the editor first to attach it.');
       return;
     }
-    if (kind === 'git_diff') {
-      const res = await fetch('/api/git/diff');
-      if (res.ok) {
-        const data = (await res.json()) as { diff?: string };
-        const diffText = (data.diff || '').trim() || '(no uncommitted git diff)';
-        setAttachments((prev) => [
-          ...prev.filter((a) => a.id !== 'ctx-git-diff'),
-          { id: 'ctx-git-diff', label: 'Git Diff', content: `Git Diff:\n\`\`\`diff\n${diffText.slice(0, 12000)}\n\`\`\`` },
-        ]);
-      }
-      return;
-    }
-    if (kind === 'tree') {
-      setAttachments((prev) => [
-        ...prev.filter((a) => a.id !== 'ctx-tree'),
-        {
-          id: 'ctx-tree',
-          label: `${workspaceRootName} Tree`,
-          content: `Workspace structure (${workspaceRootName}):\n${workspaceSummary}`,
-        },
-      ]);
-      return;
-    }
-    if (kind === 'kilo_rules') {
-      const rules = kiloStatus?.rules ?? [];
-      const combined = rules.length
-        ? rules.map((r) => `## ${r.relPath}\n${r.content}`).join('\n\n')
-        : 'No Kilo rules or AGENTS.md files discovered.';
-      setAttachments((prev) => [
-        ...prev.filter((a) => a.id !== 'ctx-kilo-rules'),
-        { id: 'ctx-kilo-rules', label: 'Kilo Rules', content: combined.slice(0, 10000) },
-      ]);
-    }
+    await onAttachQuick(kind);
   };
 
   const handleCopy = (id: string, text: string) => {
@@ -332,6 +325,11 @@ export function ChatAgentPane({
     if (!raw || enhancing) return;
     setEnhancing(true);
     setStatusNotice(null);
+    const fastCandidate = (
+      roleModels.prompt_enhancement ||
+      roleModels.fast_assistant ||
+      model
+    ).replace(/^ollama\//, '');
     try {
       const res = await fetch('/api/chat/enhance', {
         method: 'POST',
@@ -339,12 +337,26 @@ export function ChatAgentPane({
         body: JSON.stringify({
           baseUrl: ollamaBaseUrl,
           model: model.replace(/^ollama\//, ''),
+          fastModel: fastCandidate,
+          workspaceSummary,
           prompt: raw,
         }),
       });
       if (res.ok) {
-        const data = (await res.json()) as { enhanced?: string };
-        if (data.enhanced) setComposer(data.enhanced);
+        const data = (await res.json()) as {
+          enhanced?: string;
+          source?: string;
+          modelUsed?: string;
+          latencyMs?: number;
+        };
+        if (data.enhanced) {
+          setComposer(data.enhanced);
+          setStatusNotice(
+            `Enhanced via ${data.modelUsed || data.source || 'template'}${
+              typeof data.latencyMs === 'number' ? ` (${data.latencyMs}ms)` : ''
+            }`
+          );
+        }
       }
     } finally {
       setEnhancing(false);
@@ -406,7 +418,7 @@ export function ChatAgentPane({
     onChangeMessages((prev) => [...prev, userMsg, assistantStub]);
     if (!overrideText) {
       setComposer('');
-      setAttachments([]);
+      onClearAttachments();
     }
     setStatusNotice(null);
     setStreaming(true);
@@ -436,6 +448,8 @@ export function ChatAgentPane({
           numCtx,
           temperature,
           keepAlive,
+          activeFilePath: activeTab?.path,
+          workspaceSummary,
         }),
         signal: controller.signal,
       });
@@ -471,12 +485,13 @@ export function ChatAgentPane({
           const ok = Boolean(payload.ok);
           const output = String(payload.output ?? '');
           const modifiedPath = typeof payload.modifiedPath === 'string' ? payload.modifiedPath : undefined;
+          const durationMs = typeof payload.durationMs === 'number' ? payload.durationMs : undefined;
           if (modifiedPath) mutatedPaths.push(modifiedPath);
           patchAssistant((m) => ({
             ...m,
             tools: (m.tools || []).map((t) =>
               t.id === callId
-                ? { ...t, status: ok ? 'done' : 'fail', output, modifiedPath }
+                ? { ...t, status: ok ? 'done' : 'fail', output, modifiedPath, durationMs }
                 : t
             ),
           }));
@@ -493,7 +508,7 @@ export function ChatAgentPane({
             ),
           }));
         } else if (evtName === 'done') {
-          const usage = payload.usage as { promptTokens?: number; evalTokens?: number } | undefined;
+          const usage = payload.usage as ChatMessage['usage'] | undefined;
           const backups = Array.isArray(payload.backups) ? (payload.backups as BackupSnapshot[]) : [];
           patchAssistant((m) => ({
             ...m,
@@ -715,7 +730,7 @@ export function ChatAgentPane({
           ) : (
             <div className="flex items-center gap-1">
               <select
-                value={availableModels.includes(model) ? model : '__current__'}
+                value={modelGroups.all.includes(model) ? model : '__current__'}
                 onChange={(e) => {
                   if (e.target.value === '__custom__') {
                     setCustomModelDraft(model);
@@ -724,16 +739,38 @@ export function ChatAgentPane({
                     onChangeModel(e.target.value);
                   }
                 }}
-                className="max-w-[200px] rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 font-mono text-xs text-[var(--kali-text)] outline-none focus:border-[var(--kali-accent)]"
+                className="max-w-[210px] rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 font-mono text-xs text-[var(--kali-text)] outline-none focus:border-[var(--kali-accent)]"
               >
-                {!availableModels.includes(model) && (
+                {!modelGroups.all.includes(model) && (
                   <option value="__current__">{model || 'Select model'}</option>
                 )}
-                {availableModels.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
+                {modelGroups.kiloFree.length > 0 && (
+                  <optgroup label="Kilo Free Models">
+                    {modelGroups.kiloFree.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {modelGroups.ollama.length > 0 && (
+                  <optgroup label="Local Ollama">
+                    {modelGroups.ollama.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {modelGroups.other.length > 0 && (
+                  <optgroup label="Kilo Cloud / Other">
+                    {modelGroups.other.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
                 <option value="__custom__">Enter custom model...</option>
               </select>
             </div>
@@ -905,20 +942,39 @@ export function ChatAgentPane({
         )}
       </div>
 
-      {/* Connection summary strip (plain unboxed typography) */}
-      <div className="flex items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-bg)] px-4 py-1.5 text-[11px] text-[var(--kali-text-muted)]">
+      {/* Connection summary + Role routing strip */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--kali-border)] bg-[var(--kali-bg)] px-4 py-1.5 text-[11px] text-[var(--kali-text-muted)]">
         <span className="truncate font-mono">
           {backend === 'ollama'
             ? ollamaStatus?.reachable
               ? `Ollama ${ollamaStatus.version || ''} · ${ollamaStatus.models.length} models · ${ollamaStatus.runningModels.length} loaded`
               : `Ollama unreachable at ${ollamaBaseUrl} (configure in Ollama & Kilo)`
             : kiloStatus?.cli?.installed
-            ? `Kilo CLI ${kiloStatus.cli.version || ''} · ${kiloStatus.cli.authStatus}`
+            ? `Kilo CLI ${kiloStatus.cli.version || ''} · ${kiloStatus.cli.freeModels?.length || 0} free · ${kiloStatus.cli.authStatus}`
             : 'Kilo CLI not detected in container PATH'}
         </span>
-        {statusNotice && (
-          <span className="truncate text-[var(--kali-accent-soft)]">{statusNotice}</span>
-        )}
+        <div className="flex shrink-0 items-center gap-2.5">
+          {statusNotice && (
+            <span className="truncate text-[var(--kali-accent-soft)]">{statusNotice}</span>
+          )}
+          {mappedRoleModel && mappedRoleModel !== model && (
+            <button
+              type="button"
+              onClick={() => onChangeModel(mappedRoleModel)}
+              className="font-mono text-[var(--kali-accent-soft)] hover:underline whitespace-nowrap"
+              title={`Switch to assigned ${activeRoleKey} model`}
+            >
+              Switch to {mappedRoleModel}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleInspector}
+            className="font-mono text-[var(--kali-text-muted)] hover:text-[var(--kali-text)] whitespace-nowrap"
+          >
+            {inspectorOpen ? 'Hide Context' : `Context (${attachments.length})`}
+          </button>
+        </div>
       </div>
 
       {/* Transcript area */}
@@ -1005,9 +1061,11 @@ export function ChatAgentPane({
                     <span>·</span>
                     <span className="font-mono">{msg.timestamp}</span>
                   </div>
-                  {(msg.usage?.promptTokens || msg.usage?.evalTokens) ? (
-                    <span className="font-mono text-[11px] text-[var(--kali-text-faint)]">
+                  {(msg.usage?.promptTokens || msg.usage?.evalTokens || msg.usage?.latencyMs) ? (
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--kali-text-faint)]">
                       {msg.usage.promptTokens || 0} in / {msg.usage.evalTokens || 0} out
+                      {typeof msg.usage.tokensPerSec === 'number' ? ` · ${msg.usage.tokensPerSec} tok/s` : ''}
+                      {typeof msg.usage.latencyMs === 'number' ? ` · ${msg.usage.latencyMs}ms` : ''}
                     </span>
                   ) : null}
                 </div>
@@ -1066,7 +1124,7 @@ export function ChatAgentPane({
                               </span>
                             </div>
                             <span
-                              className={`shrink-0 font-mono text-[11px] ${
+                              className={`shrink-0 font-mono text-[11px] tabular-nums ${
                                 tool.status === 'done'
                                   ? 'text-[var(--kali-success)]'
                                   : tool.status === 'fail'
@@ -1077,6 +1135,7 @@ export function ChatAgentPane({
                               }`}
                             >
                               {statusLabel}
+                              {typeof tool.durationMs === 'number' ? ` · ${tool.durationMs}ms` : ''}
                             </span>
                           </div>
 
@@ -1092,7 +1151,7 @@ export function ChatAgentPane({
                                     type="button"
                                     disabled={applyingToolId === tool.id}
                                     onClick={() => void handleApproveTool(msg.id, tool)}
-                                    className="rounded bg-[var(--kali-accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--kali-accent-soft)] disabled:opacity-50"
+                                    className="kali-btn-primary-3d rounded px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                                   >
                                     {applyingToolId === tool.id ? 'Applying...' : 'Approve & Apply'}
                                   </button>
@@ -1196,7 +1255,21 @@ export function ChatAgentPane({
                             </div>
                           </div>
                           <pre className="overflow-x-auto p-3 font-mono text-xs leading-5 text-[var(--kali-text)]">
-                            {seg.content}
+                            {seg.content.split('\n').map((ln, lIdx) => (
+                              <div key={lIdx}>
+                                {tokenizeCodeLine(ln, seg.lang).map((tok, tIdx) => {
+                                  const cls = syntaxClassForKind(tok.kind);
+                                  return cls ? (
+                                    <span key={tIdx} className={cls}>
+                                      {tok.text}
+                                    </span>
+                                  ) : (
+                                    <span key={tIdx}>{tok.text}</span>
+                                  );
+                                })}
+                                {ln.length === 0 ? ' ' : null}
+                              </div>
+                            ))}
                           </pre>
                         </div>
                       )
@@ -1266,7 +1339,7 @@ export function ChatAgentPane({
 
       {/* Composer */}
       <div className="border-t border-[var(--kali-border)] bg-[var(--kali-sidebar)] p-3.5 space-y-2.5">
-        {/* Attached Context Chips */}
+        {/* Attached Context Items */}
         {attachments.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             {attachments.map((att) => (
@@ -1278,7 +1351,7 @@ export function ChatAgentPane({
                 <span className="font-mono">{att.label}</span>
                 <button
                   type="button"
-                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                  onClick={() => onRemoveAttachment(att.id)}
                   className="text-[var(--kali-text-faint)] hover:text-[var(--kali-text)]"
                 >
                   <X className="h-3 w-3" />

@@ -1,19 +1,32 @@
 import { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   Cpu,
   Download,
   FileText,
+  HardDrive,
   Layers,
   Play,
   Plus,
   RefreshCw,
   Server,
+  ShieldAlert,
+  Sparkles,
   Square,
   Trash2,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
-import type { KiloStatus, OllamaStatus } from '../types/ide';
+import type {
+  CatalogModelProfile,
+  HardwareSnapshot,
+  KiloStatus,
+  ModelRoleKey,
+  OllamaStatus,
+  RoleModelsMap,
+  ToolValidationRecord,
+} from '../types/ide';
 import { formatBytes } from '../utils/markdown';
 
 interface ModelsAndKiloViewProps {
@@ -21,16 +34,36 @@ interface ModelsAndKiloViewProps {
   onChangeOllamaBaseUrl: (url: string) => void;
   ollamaStatus: OllamaStatus | null;
   kiloStatus: KiloStatus | null;
+  hardware: HardwareSnapshot | null;
+  catalog: CatalogModelProfile[];
+  toolValidations: Record<string, ToolValidationRecord>;
+  onSaveToolValidation: (record: ToolValidationRecord) => void;
+  roleModels: RoleModelsMap;
+  onChangeRoleModel: (role: ModelRoleKey, modelName: string) => void;
   activeChatModel: string;
   onUseModelInChat: (model: string, backend: 'ollama' | 'kilo') => void;
   onRefreshAll: () => Promise<void>;
 }
+
+const ROLE_DESCRIPTIONS: Array<{ key: ModelRoleKey; label: string; hint: string }> = [
+  { key: 'coding_agent', label: 'Coding Agent', hint: 'Multi-file editing & tools' },
+  { key: 'fast_assistant', label: 'Fast Ask', hint: 'Quick Q&A & inline lookups' },
+  { key: 'code_review', label: 'Code Review', hint: 'Bug & security audits' },
+  { key: 'prompt_enhancement', label: 'Prompt Enhancer', hint: 'Fast prompt structuring' },
+  { key: 'documentation', label: 'Docs Writer', hint: 'READMEs & docstrings' },
+];
 
 export function ModelsAndKiloView({
   ollamaBaseUrl,
   onChangeOllamaBaseUrl,
   ollamaStatus,
   kiloStatus,
+  hardware,
+  catalog,
+  toolValidations,
+  onSaveToolValidation,
+  roleModels,
+  onChangeRoleModel,
   activeChatModel,
   onUseModelInChat,
   onRefreshAll,
@@ -94,6 +127,31 @@ export function ModelsAndKiloView({
     [ollamaStatus]
   );
 
+  const kiloFreeModels = useMemo(() => kiloStatus?.cli?.freeModels ?? [], [kiloStatus]);
+
+  const roleChoices = useMemo(() => {
+    const kiloOllama = kiloStatus?.cli?.ollamaModels ?? [];
+    return Array.from(
+      new Set([
+        ...installedNames,
+        ...kiloFreeModels,
+        ...kiloOllama,
+      ])
+    );
+  }, [installedNames, kiloFreeModels, kiloStatus]);
+
+  const bestLocalCandidate = useMemo(() => {
+    const installedMatch = catalog.find(
+      (c) => c.installed && c.fitStatus === 'compatible' && c.toolCalling === 'candidate'
+    );
+    if (installedMatch) return installedMatch;
+    return (
+      catalog.find((c) => c.fitStatus === 'compatible' && c.toolCalling === 'candidate') ||
+      catalog[0] ||
+      null
+    );
+  }, [catalog]);
+
   const effectiveModel = selectedModel || installedNames[0] || activeChatModel.replace(/^ollama\//, '');
   const targetIsJsonc =
     kiloScope === 'project' ? Boolean(kiloStatus?.projectIsJsonc) : Boolean(kiloStatus?.globalIsJsonc);
@@ -117,11 +175,11 @@ export function ModelsAndKiloView({
     await onRefreshAll();
   };
 
-  const handlePull = async () => {
-    const target = pullModelName.trim();
+  const handlePull = async (overrideModel?: string) => {
+    const target = (overrideModel ?? pullModelName).trim();
     if (!target || pulling) return;
     setPulling(true);
-    setPullStatusText('Starting pull...');
+    setPullStatusText(`Pulling ${target}...`);
     setPullPct(null);
     setFeedback(null);
     try {
@@ -163,7 +221,7 @@ export function ModelsAndKiloView({
               }
             } else if (evt === 'done') {
               setFeedback({ kind: 'ok', text: `Pulled ${target}` });
-              setPullModelName('');
+              if (!overrideModel) setPullModelName('');
               await onRefreshAll();
             } else if (evt === 'error') {
               setFeedback({ kind: 'err', text: String(payload.error || 'Pull failed') });
@@ -177,6 +235,30 @@ export function ModelsAndKiloView({
       setPulling(false);
       setPullStatusText('');
       setPullPct(null);
+    }
+  };
+
+  const handleValidateTools = async (modelName: string) => {
+    setBusyModelAction(`validate:${modelName}`);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/ollama/validate-tools', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: ollamaBaseUrl, model: modelName }),
+      });
+      const rec = (await res.json()) as ToolValidationRecord;
+      if (rec && rec.model) {
+        onSaveToolValidation(rec);
+        setFeedback({
+          kind: rec.ok ? 'ok' : 'err',
+          text: rec.ok
+            ? `${modelName} verified for function tool calling (${rec.latencyMs}ms)`
+            : `${modelName} tool validation failed: ${rec.error || 'No tool_calls returned'}`,
+        });
+      }
+    } finally {
+      setBusyModelAction(null);
     }
   };
 
@@ -351,8 +433,8 @@ export function ModelsAndKiloView({
     }
   };
 
-  const handleApplyOllamaToKilo = async () => {
-    const modelToApply = kiloModelDraft.trim() || effectiveModel;
+  const handleApplyOllamaToKilo = async (overrideModel?: string) => {
+    const modelToApply = (overrideModel ?? kiloModelDraft).trim() || effectiveModel;
     if (!modelToApply) {
       setFeedback({ kind: 'err', text: 'Select or enter a model name first.' });
       return;
@@ -523,6 +605,195 @@ export function ModelsAndKiloView({
           </div>
         )}
 
+        {/* Hardware Capabilities Strip */}
+        <div className="kali-card-3d grid grid-cols-2 gap-4 rounded-lg border border-[var(--kali-border)] p-4 sm:grid-cols-4">
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--kali-text-muted)]">
+              Host & CPU
+            </div>
+            <div className="truncate font-mono text-xs font-semibold text-[var(--kali-text)]">
+              {hardware?.os || 'Detecting...'} · {hardware?.cpuCores ?? '—'} cores
+            </div>
+            <div className="truncate font-mono text-[11px] text-[var(--kali-text-muted)]">
+              {hardware?.cpu || '—'}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--kali-text-muted)]">
+              System RAM
+            </div>
+            <div className="font-mono text-xs font-semibold tabular-nums text-[var(--kali-text)]">
+              {formatBytes(hardware?.ramTotalBytes ?? undefined)} total
+            </div>
+            <div className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+              {formatBytes(hardware?.ramFreeBytes ?? undefined)} free
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--kali-text-muted)]">
+              GPU & Acceleration
+            </div>
+            <div className="truncate font-mono text-xs font-semibold text-[var(--kali-text)]">
+              {hardware?.acceleration || 'CPU'}
+            </div>
+            <div className="truncate font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+              {hardware?.gpuName || 'CPU Fallback'}
+              {hardware?.gpuVramBytes ? ` (${formatBytes(hardware.gpuVramBytes)})` : ''}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--kali-text-muted)]">
+              Disk Headroom
+            </div>
+            <div className="flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-[var(--kali-text)]">
+              <HardDrive className="h-3.5 w-3.5 text-[var(--kali-accent-soft)]" />
+              <span>{formatBytes(hardware?.diskFreeBytes ?? undefined)} free</span>
+            </div>
+            <div className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+              {kiloStatus?.cli?.acpSupported ? 'Kilo ACP ready' : 'Ollama tool loop ready'}
+            </div>
+          </div>
+        </div>
+
+        {/* Free & Fast Quick Setup + Role Routing Matrix */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Free & Fast Coding Agent Quick Connect */}
+          <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-[var(--kali-accent-soft)]" />
+                <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
+                  Free & Fast Agent Quick-Setup
+                </h2>
+              </div>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+                {kiloFreeModels.length} free Kilo · {installedNames.length} local Ollama
+              </span>
+            </div>
+
+            <div className="divide-y divide-[var(--kali-border)] rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface-alt)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-[var(--kali-text)]">
+                    Zero-Cost Kilo Cloud Runtime
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-[var(--kali-text-muted)]">
+                    {kiloFreeModels[0] || 'kilo/kilo-auto/free'} ·{' '}
+                    {kiloStatus?.cli?.installed ? 'Kilo CLI detected' : 'Requires kilo CLI'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUseModelInChat(kiloFreeModels[0] || 'kilo/kilo-auto/free', 'kilo')}
+                  className="kali-btn-primary-3d shrink-0 rounded px-2.5 py-1.5 text-xs font-medium text-white"
+                >
+                  Use Free Kilo
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-[var(--kali-text)]">
+                    Best Local Coding Model ({bestLocalCandidate?.id || 'qwen2.5-coder:7b'})
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-[var(--kali-text-muted)]">
+                    {bestLocalCandidate?.installed
+                      ? `Installed · ${bestLocalCandidate.diskGb} GB · fit: ${bestLocalCandidate.fitStatus}`
+                      : bestLocalCandidate
+                      ? `Recommended ${bestLocalCandidate.diskGb} GB · fit: ${bestLocalCandidate.fitStatus}`
+                      : 'Local Ollama offline'}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {bestLocalCandidate && !bestLocalCandidate.installed ? (
+                    <button
+                      type="button"
+                      disabled={pulling}
+                      onClick={() => void handlePull(bestLocalCandidate.id)}
+                      className="rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--kali-text)] hover:border-[var(--kali-border-strong)] disabled:opacity-50"
+                    >
+                      Pull Model
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const m = bestLocalCandidate?.id || installedNames[0];
+                        if (m) onUseModelInChat(m, 'ollama');
+                      }}
+                      disabled={!bestLocalCandidate && installedNames.length === 0}
+                      className="rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--kali-text)] hover:border-[var(--kali-border-strong)] disabled:opacity-50"
+                    >
+                      Use Local
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!bestLocalCandidate && installedNames.length === 0}
+                    onClick={() =>
+                      void handleApplyOllamaToKilo(bestLocalCandidate?.id || installedNames[0])
+                    }
+                    className="rounded border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--kali-text-muted)] hover:text-[var(--kali-text)] disabled:opacity-50"
+                  >
+                    Sync to Kilo
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Role-Based Model Routing Matrix */}
+          <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[var(--kali-accent-soft)]" />
+                <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
+                  Task Role Model Routing
+                </h2>
+              </div>
+              <span className="text-[11px] text-[var(--kali-text-muted)]">
+                Auto-routed in Chat & Enhance
+              </span>
+            </div>
+            <div className="divide-y divide-[var(--kali-border)]">
+              {ROLE_DESCRIPTIONS.map((item) => {
+                const currentVal = roleModels[item.key] || '';
+                return (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--kali-text)]">{item.label}</div>
+                      <div className="truncate text-[11px] text-[var(--kali-text-faint)]">
+                        {item.hint}
+                      </div>
+                    </div>
+                    <select
+                      value={currentVal}
+                      onChange={(e) => onChangeRoleModel(item.key, e.target.value)}
+                      className="w-48 shrink-0 rounded border border-[var(--kali-border)] bg-[var(--kali-surface-alt)] px-2 py-1 font-mono text-xs text-[var(--kali-text)] outline-none focus:border-[var(--kali-accent)]"
+                    >
+                      <option value="">Default chat model</option>
+                      {currentVal && !roleChoices.includes(currentVal) && (
+                        <option value={currentVal}>{currentVal}</option>
+                      )}
+                      {roleChoices.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
         {/* Two-column workspace: Ollama Runtime | Kilo Integration */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* LEFT COLUMN: OLLAMA */}
@@ -558,14 +829,14 @@ export function ModelsAndKiloView({
                   type="button"
                   disabled={pulling || !pullModelName.trim()}
                   onClick={() => void handlePull()}
-                  className="rounded-md bg-[var(--kali-accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--kali-accent-soft)] disabled:opacity-45"
+                  className="kali-btn-primary-3d rounded-md px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-45"
                 >
                   {pulling ? 'Pulling...' : 'Pull'}
                 </button>
               </div>
               {pulling && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between font-mono text-[11px] text-[var(--kali-text-muted)]">
+                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
                     <span>{pullStatusText}</span>
                     {pullPct !== null && <span>{pullPct}%</span>}
                   </div>
@@ -623,7 +894,7 @@ export function ModelsAndKiloView({
                       type="button"
                       disabled={busyModelAction === 'create' || !createName.trim()}
                       onClick={() => void handleCreateCustomModel()}
-                      className="rounded bg-[var(--kali-accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
+                      className="kali-btn-primary-3d rounded px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
                     >
                       {busyModelAction === 'create' ? 'Creating...' : 'Create Model'}
                     </button>
@@ -650,7 +921,7 @@ export function ModelsAndKiloView({
                           <div className="truncate font-mono font-semibold text-[var(--kali-text)]">
                             {name}
                           </div>
-                          <div className="font-mono text-[11px] text-[var(--kali-text-muted)]">
+                          <div className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
                             {formatBytes(rm.size)} total · {formatBytes(rm.size_vram)} VRAM
                           </div>
                         </div>
@@ -701,13 +972,14 @@ export function ModelsAndKiloView({
 
               {installedNames.length === 0 ? (
                 <p className="text-xs text-[var(--kali-text-faint)]">
-                  No local Ollama models detected. Pull a model above or point to an active Ollama host.
+                  No local Ollama models detected. Pull a model from the hardware-fit catalog below or point to an active Ollama host.
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--kali-border)]">
                   {(ollamaStatus?.models ?? []).map((m) => {
                     const name = m.name || m.model || 'unknown';
                     const isSelected = effectiveModel === name;
+                    const tv = toolValidations[name];
                     return (
                       <div key={name} className="py-2.5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -723,18 +995,21 @@ export function ModelsAndKiloView({
                             >
                               {name}
                             </div>
-                            <div className="font-mono text-[11px] text-[var(--kali-text-muted)]">
+                            <div className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
                               {formatBytes(m.size)}
                               {m.details?.family ? ` · ${m.details.family}` : ''}
                               {m.details?.parameter_size ? ` · ${m.details.parameter_size}` : ''}
                               {m.details?.quantization_level ? ` · ${m.details.quantization_level}` : ''}
+                              {tv
+                                ? ` · Tools: ${tv.ok ? `Pass (${tv.latencyMs}ms)` : 'Fail'}`
+                                : ''}
                             </div>
                           </button>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => onUseModelInChat(name, 'ollama')}
-                              className="rounded bg-[var(--kali-accent)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--kali-accent-soft)]"
+                              className="kali-btn-primary-3d rounded px-2 py-1 text-[11px] font-medium text-white"
                             >
                               Use in Chat
                             </button>
@@ -746,6 +1021,15 @@ export function ModelsAndKiloView({
                             >
                               <Play className="h-3 w-3" />
                               <span>Load</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyModelAction === `validate:${name}`}
+                              onClick={() => void handleValidateTools(name)}
+                              title="Run live read_file tool-calling benchmark"
+                              className="rounded border border-[var(--kali-border)] px-2 py-1 text-[11px] text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+                            >
+                              {busyModelAction === `validate:${name}` ? 'Testing...' : 'Test Tools'}
                             </button>
                             <button
                               type="button"
@@ -869,7 +1153,7 @@ export function ModelsAndKiloView({
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <pre className="max-h-64 overflow-auto rounded border border-[var(--kali-border)] bg-[var(--kali-editor-bg)] p-3 font-mono text-[11px] text-[var(--kali-text-muted)]">
+                <pre className="kali-well-3d max-h-64 overflow-auto rounded border border-[var(--kali-border)] bg-[var(--kali-editor-bg)] p-3 font-mono text-[11px] text-[var(--kali-text-muted)]">
                   {JSON.stringify(inspectData.json, null, 2)}
                 </pre>
               </div>
@@ -957,7 +1241,7 @@ export function ModelsAndKiloView({
                   type="button"
                   disabled={busyModelAction === 'kilo-apply'}
                   onClick={() => void handleApplyOllamaToKilo()}
-                  className="rounded-md bg-[var(--kali-accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--kali-accent-soft)]"
+                  className="kali-btn-primary-3d rounded-md px-3 py-1.5 text-xs font-medium text-white"
                 >
                   {busyModelAction === 'kilo-apply' ? 'Applying...' : 'Apply Ollama Model to Kilo'}
                 </button>
@@ -1057,7 +1341,7 @@ export function ModelsAndKiloView({
                     type="button"
                     disabled={!mcpName.trim() || !mcpTarget.trim()}
                     onClick={() => void handleUpsertMcp()}
-                    className="flex items-center gap-1 rounded bg-[var(--kali-accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
+                    className="kali-btn-primary-3d flex items-center gap-1 rounded px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>Save MCP</span>
@@ -1121,7 +1405,7 @@ export function ModelsAndKiloView({
                     type="button"
                     disabled={busyModelAction === 'rule-save' || !ruleName.trim()}
                     onClick={() => void handleSaveRule()}
-                    className="rounded bg-[var(--kali-accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
+                    className="kali-btn-primary-3d rounded px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
                   >
                     {busyModelAction === 'rule-save' ? 'Saving...' : 'Save Rule'}
                   </button>
@@ -1135,6 +1419,90 @@ export function ModelsAndKiloView({
                 />
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Curated Free Coding Model Catalog (Hardware Fit) */}
+        <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
+                Curated Free Coding & Reasoning Catalog (Hardware-Fit)
+              </h2>
+              <p className="text-xs text-[var(--kali-text-muted)]">
+                Scored against detected RAM, GPU VRAM, and disk headroom for optimal speed & tool reliability.
+              </p>
+            </div>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--kali-text-muted)]">
+              {catalog.length} profiles
+            </span>
+          </div>
+
+          <div className="divide-y divide-[var(--kali-border)] overflow-x-auto">
+            {catalog.map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-semibold text-[var(--kali-text)]">
+                      {item.id}
+                    </span>
+                    <span className="text-[var(--kali-text-muted)]">· {item.label}</span>
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--kali-text-faint)]">
+                      · {item.diskGb} GB · {item.ramGbMin} GB RAM · {(item.contextLength / 1024).toFixed(0)}k ctx
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--kali-text-muted)]">
+                    <span className="flex items-center gap-1">
+                      {item.fitStatus === 'compatible' ? (
+                        <CheckCircle2 className="h-3 w-3 text-[var(--kali-success)]" />
+                      ) : (
+                        <ShieldAlert className="h-3 w-3 text-[var(--kali-warning)]" />
+                      )}
+                      <span
+                        className={
+                          item.fitStatus === 'compatible'
+                            ? 'text-[var(--kali-success)]'
+                            : 'text-[var(--kali-warning)]'
+                        }
+                      >
+                        {item.fitStatus === 'compatible' ? 'Compatible' : item.fitStatus === 'too_heavy' ? 'Heavy for host' : 'Unknown fit'}
+                      </span>
+                    </span>
+                    <span>· Tools: {item.toolCalling}</span>
+                    <span>· {item.notes}</span>
+                    {item.fitReasons.length > 0 && (
+                      <span className="text-[var(--kali-warning)]">
+                        · {item.fitReasons[0]}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {item.installed ? (
+                    <button
+                      type="button"
+                      onClick={() => onUseModelInChat(item.id, 'ollama')}
+                      className="kali-btn-primary-3d rounded px-2.5 py-1 text-[11px] font-medium text-white"
+                    >
+                      Use in Chat
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={pulling}
+                      onClick={() => void handlePull(item.id)}
+                      className="rounded border border-[var(--kali-border)] bg-[var(--kali-surface-alt)] px-2.5 py-1 text-[11px] font-medium text-[var(--kali-text)] hover:border-[var(--kali-border-strong)] disabled:opacity-50"
+                    >
+                      Pull ({item.diskGb} GB)
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </div>

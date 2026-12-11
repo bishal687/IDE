@@ -116,31 +116,22 @@ class ContextSidebar(QWidget):
         self.footer.setVisible(bool(note))
         self._clear_body()
 
-        # Action buttons — primary actions at the top
+        # Action buttons — compact paired rows at the top
         if actions:
-            btn_row = QHBoxLayout()
-            btn_row.setSpacing(6)
-            for i, (label, action_id) in enumerate(actions[:2]):
-                button = QPushButton(label)
-                button.setObjectName("compactButton")
-                button.setProperty("primary" if i == 0 else "secondary", True)
-                button.clicked.connect(
-                    lambda _checked=False, aid=action_id: self.action_requested.emit(aid)
-                )
-                btn_row.addWidget(button, 1)
-            btn_wrapper = QWidget()
-            btn_wrapper.setLayout(btn_row)
-            self.body.insertWidget(self.body.count() - 1, btn_wrapper)
-
-            # Remaining actions as secondary buttons
-            for label, action_id in actions[2:]:
-                button = QPushButton(label)
-                button.setObjectName("compactButton")
-                button.setProperty("secondary", True)
-                button.clicked.connect(
-                    lambda _checked=False, aid=action_id: self.action_requested.emit(aid)
-                )
-                self.body.insertWidget(self.body.count() - 1, button)
+            for idx in range(0, len(actions), 2):
+                btn_row = QHBoxLayout()
+                btn_row.setSpacing(6)
+                for offset, (label, action_id) in enumerate(actions[idx : idx + 2]):
+                    button = QPushButton(label)
+                    button.setObjectName("compactButton")
+                    button.setProperty("primary" if (idx == 0 and offset == 0) else "secondary", True)
+                    button.clicked.connect(
+                        lambda _checked=False, aid=action_id: self.action_requested.emit(aid)
+                    )
+                    btn_row.addWidget(button, 1)
+                btn_wrapper = QWidget()
+                btn_wrapper.setLayout(btn_row)
+                self.body.insertWidget(self.body.count() - 1, btn_wrapper)
 
         # Info card — all key/value rows in a single card
         if rows:

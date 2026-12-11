@@ -1119,7 +1119,7 @@ class ChatPanel(QWidget):
         self.context_btn.setMenu(ctx_menu)
         bottom_row.addWidget(self.context_btn)
 
-        self.enhance_btn = QPushButton("✨ Enhance")
+        self.enhance_btn = QPushButton("Enhance")
         self.enhance_btn.setProperty("secondary", True)
         self.enhance_btn.setObjectName("compactButton")
         self.enhance_btn.setToolTip("Refine your draft prompt using the configured Prompt Enhancement model")
@@ -1171,14 +1171,14 @@ class ChatPanel(QWidget):
         layout.setContentsMargins(20, 22, 20, 20)
         layout.setSpacing(12)
 
-        hero = QLabel("Ready to build with KALI")
+        hero = QLabel("KALI Code Agent")
         hero.setObjectName("emptyHero")
         hero.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(hero)
 
         self.empty_state = QLabel(
             "Build, debug, and review with local Ollama models or Kilo Code ACP.\n"
-            "Attach files with @ Context or pick a quick workflow below."
+            "Attach files with @ Context or select a quick workflow below."
         )
         self.empty_state.setObjectName("emptyState")
         self.empty_state.setWordWrap(True)
@@ -1254,18 +1254,44 @@ class ChatPanel(QWidget):
         if auto_send and text.strip() and not self.is_running():
             self.send_message()
 
+    def clear_contexts(self) -> None:
+        if not self._attached_contexts:
+            return
+        self._attached_contexts.clear()
+        self._rebuild_context_bar()
+
     def _rebuild_context_bar(self) -> None:
         while self._context_layout.count() > 1:
             item = self._context_layout.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
+        total_chars = 0
         for label, body in self._attached_contexts:
+            total_chars += len(body)
             chip = QPushButton(f"{label}  ×")
             chip.setObjectName("contextChip")
             chip.setToolTip(f"{len(body)} chars attached — click to remove")
             chip.clicked.connect(lambda _=False, lbl=label: self.remove_context(lbl))
             self._context_layout.insertWidget(self._context_layout.count() - 1, chip)
+        count = len(self._attached_contexts)
+        if count > 1:
+            clear_btn = QPushButton("Clear")
+            clear_btn.setObjectName("contextChip")
+            clear_btn.setToolTip("Clear all attached prompt context")
+            clear_btn.clicked.connect(self.clear_contexts)
+            self._context_layout.insertWidget(self._context_layout.count() - 1, clear_btn)
+        if count > 0:
+            est_tok = max(1, (total_chars + 3) // 4)
+            self.context_btn.setText(f"@ Context ({count})")
+            self.context_btn.setToolTip(
+                f"{count} context item(s) attached (~{est_tok} tokens). Click to add more."
+            )
+        else:
+            self.context_btn.setText("@ Context")
+            self.context_btn.setToolTip(
+                "Attach active file, selection, Git diff, or workspace context"
+            )
         self._context_bar.setVisible(bool(self._attached_contexts))
 
     def _enhance_current_prompt(self) -> None:
@@ -1302,7 +1328,7 @@ class ChatPanel(QWidget):
     def _cleanup_enhance_worker(self) -> None:
         self._enhance_worker = None
         self.enhance_btn.setEnabled(True)
-        self.enhance_btn.setText("✨ Enhance")
+        self.enhance_btn.setText("Enhance")
 
     def _build_task_card(self) -> QFrame:
         card = QFrame()

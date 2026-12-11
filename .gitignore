@@ -1,3 +1,4 @@
+# Python & desktop runtime
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -18,10 +19,18 @@ Thumbs.db
 *.db
 .env
 .env.*
+!.env.example
 .local/
+.aura/
 coverage.xml
 htmlcov/
 .log
+
+# Node / Web IDE preview
+node_modules/
+.vite/
+dist-ssr/
+*.tsbuildinfo
 
 # Local tool/state
 .kilocode/

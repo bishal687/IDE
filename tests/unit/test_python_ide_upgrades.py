@@ -359,14 +359,19 @@ class KiloRulesAndOllamaRuntimeTests(unittest.TestCase):
 
 class ThemeUpgradeContractTests(unittest.TestCase):
     def test_dark_contract_and_refined_card_qss(self) -> None:
+        from aura.ui.theme.tokens import FONT_STACK, theme_contract
+
         self.assertEqual(DARK["bg"], "#090B10")
         self.assertEqual(DARK["accent"], "#3478F6")
         self.assertNotEqual(LIGHT["bg"], DARK["bg"])
+        self.assertIn("Plus Jakarta Sans", FONT_STACK)
+        self.assertIn("Plus Jakarta Sans", theme_contract()["fonts"]["ui"])
 
         for theme_name in ("dark", "light", "cyber"):
             qss = build_qss(theme_name)
             self.assertIn("QFrame#thoughtCard", qss)
             self.assertIn(f"border-radius: {RADIUS['sm']}px;", qss)
+            self.assertIn("qlineargradient", qss)
             self.assertNotIn("border-left: 3px solid", qss)
 
 

@@ -2,64 +2,70 @@
 
 **Your AI. Your Code. Your Control.**
 
-A local-only, agent-first desktop coding environment built with Python and PySide6.
-It runs entirely on your machine. There is no hosting, server, container or CI step.
+A local-first autonomous AI coding environment with **Ollama** and **Kilo Code CLI / ACP** integration, pairing a **Python (PySide6) Desktop IDE** with an interactive **Web IDE & Three.js 3D Spatial Preview** (`client/` + `server.ts`).
 
-## Quick start
+---
 
-```powershell
+## Highlights
+
+- **KALI Desktop IDE (`src/aura/`)**: PySide6 workspace with Dark / Light / Cyber / System themes, beveled 3D surface chrome, Pygments code highlighting, syntax-colored Git unified diff view, KALI Code Agent & Kilo ACP streaming, local Ollama runtime management, and a native **3D Isometric Spatial Architecture Map** inside the Preview panel.
+- **KALI Web IDE & 3D Preview (`client/` + `server.ts`)**: Browser workspace with real workspace file explorer, dual-layer syntax-highlighted code editor, Git diff & source control, agentic chat (Ollama + Kilo), model catalog/Modelfile creator, Kilo MCP/Rules manager, and interactive Three.js 3D architectural canvas (`Slate`, `Platinum`, and `Blueprint` finishes, explode slider, camera presets, and click-to-open module nodes).
+
+---
+
+## Quick start — Python Desktop IDE
+
+```bash
 python -m pip install -e .[dev]
 python scripts/dev.py
 ```
 
-Or run the app without the dev helper:
+Or launch directly:
 
-```powershell
+```bash
 python -m aura
 ```
 
-The `aura` package name and the `%APPDATA%\AURA_IDE` data folder are kept on
-purpose, so existing settings and history survive the rename.
+| Task | Command |
+|---|---|
+| Run desktop IDE (auto-restart) | `python scripts/dev.py` |
+| Run desktop IDE (plain) | `python -m aura` |
+| Lint + tests + compile check | `python scripts/check.py` |
+| Run pytest suite | `python -m pytest` |
+| Lint Python sources | `python -m ruff check .` |
+| Clean generated artifacts | `python scripts/clean.py` |
 
-## Interface
+Shortcuts: `Ctrl+Shift+A` agent, `Ctrl+E` editor, `Ctrl+Shift+E` repository, ``Ctrl+` `` terminal, `Ctrl+Shift+P` command palette, `Ctrl+P` quick open.
 
-- Agent workspace is the default view. Repository, terminal, Git and output stay
-  hidden until you open them.
-- Choose **Kilo CLI** in the Agent selector to run coding tasks in the open
-  project. KALI uses Kilo ACP when available to stream structured messages and
-  tool activity, load the current project's Kilo session, and show Kilo
-  permission requests. **Auto-run tools** is opt-in and asks for confirmation
-  for each task. Kilo still runs with its own process permissions; ACP is not a
-  sandbox and KALI's file backups do not cover Kilo's changes. Older Kilo
-  versions require explicit confirmation before using the legacy text runner.
-- Three themes: Dark, Light, System (View → Theme). The choice is saved.
-- Shortcuts: `Ctrl+Shift+A` agent, `Ctrl+E` editor, `Ctrl+Shift+E` repository,
-  ``Ctrl+` `` terminal, `Ctrl+Shift+P` command palette, `Ctrl+P` quick open.
+---
 
-## Local commands
+## Quick start — Web IDE & 3D Preview
+
+```bash
+npm install
+npm run dev
+```
+
+Opens on `http://localhost:3000`.
 
 | Task | Command |
 |---|---|
-| Run (auto-restart on change) | `python scripts/dev.py` |
-| Run (plain) | `python -m aura` |
-| Lint + tests + compile check | `python scripts/check.py` |
-| Tests | `python -m pytest` |
-| Lint | `python -m ruff check .` |
-| Clean generated files | `python scripts/clean.py` |
+| Development server (Express + Vite) | `npm run dev` |
+| TypeScript check | `npm run lint` |
+| Production client build | `npm run build` |
+| Production server | `npm run start` |
 
-## Local model
+---
 
-No paid API key is required. The default provider is Ollama on loopback
-(`http://127.0.0.1:11434`). Install Ollama, pull a model, then pick it in
-**Tools → AI Model**. llama.cpp (OpenAI-compatible) and remote providers are optional.
+## Local Models (Ollama & Kilo Code)
 
-Copy `.env.example` to `.env` only if you want local overrides. All settings have
-working defaults.
+No paid API key is required. The default local inference endpoint is Ollama on loopback (`http://127.0.0.1:11434`). Install Ollama, pull a coding model, and pick it in **Local Models** or **Tools → AI Model**. Copy `.env.example` to `.env` if you need custom environment overrides.
+
+---
 
 ## Documentation
 
-- `docs/PREMIUM_AI_CODING_IDE_ROADMAP.md` — current project assessment and prioritized premium-IDE roadmap.
-- `docs/LOCAL_DEVELOPMENT_GUIDE.md` — run, reload, stop, troubleshoot.
-- `docs/design/KALI_UI_IMPLEMENTATION_REPORT.md` — UI audit and what changed.
-- `docs/audit/WORKBUDDY_LOCAL_ONLY_AUDIT.md` — local-only audit.
-- `docs/audit/WORKBUDDY_DEPLOYMENT_REMOVAL_REPORT.md` — deployment items removed or disabled.
+- `docs/PREMIUM_AI_CODING_IDE_ROADMAP.md` — architecture roadmap and feature priorities.
+- `docs/LOCAL_DEVELOPMENT_GUIDE.md` — local run, reload, and troubleshooting.
+- `docs/design/KALI_UI_IMPLEMENTATION_REPORT.md` — desktop UI audit and design system tokens.
+- `docs/audit/WORKBUDDY_LOCAL_ONLY_AUDIT.md` — local-only architecture audit.

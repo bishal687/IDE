@@ -2,6 +2,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  color-scheme: light;
   --kali-bg: #f4f6fb;
   --kali-sidebar: #fcfdff;
   --kali-surface: #ffffff;
@@ -19,9 +20,19 @@
   --kali-warning: #a15c00;
   --kali-error: #c62828;
   --kali-editor-bg: #ffffff;
+  --kali-current-line: #eef3fb;
   --kali-user-bg: #eaf1ff;
   --kali-user-border: #c9d8f5;
   --kali-scroll-thumb: #cfd6e3;
+
+  /* Syntax highlighting tokens (aligned with KALI Python IDE) */
+  --kali-syn-kw: #8250df;
+  --kali-syn-type: #0550ae;
+  --kali-syn-fn: #6639ba;
+  --kali-syn-str: #0a3069;
+  --kali-syn-num: #0550ae;
+  --kali-syn-comment: #6e7781;
+  --kali-syn-op: #57606a;
 
   /* 3D architectural surface elevation & bevel tokens */
   --kali-bevel-top: rgba(255, 255, 255, 0.85);
@@ -33,6 +44,7 @@
 }
 
 :root.dark {
+  color-scheme: dark;
   --kali-bg: #080a0f;
   --kali-sidebar: #0c1018;
   --kali-surface: #111622;
@@ -50,9 +62,19 @@
   --kali-warning: #f4b544;
   --kali-error: #f06464;
   --kali-editor-bg: #0a0d14;
+  --kali-current-line: #121826;
   --kali-user-bg: #141d31;
   --kali-user-border: #2a4577;
   --kali-scroll-thumb: #2b3547;
+
+  /* Dark syntax highlighting tokens (aligned with KALI Python IDE) */
+  --kali-syn-kw: #c586c0;
+  --kali-syn-type: #4ec9b0;
+  --kali-syn-fn: #dcdcaa;
+  --kali-syn-str: #ce9178;
+  --kali-syn-num: #b5cea8;
+  --kali-syn-comment: #6a9955;
+  --kali-syn-op: #8d9ab0;
 
   /* Dark architectural bevels & dimensional occlusion */
   --kali-bevel-top: rgba(255, 255, 255, 0.07);
@@ -122,6 +144,29 @@ pre,
 
 .kali-btn-primary-3d:active:not(:disabled) {
   transform: translateY(0.5px);
+}
+
+.kali-tok-keyword {
+  color: var(--kali-syn-kw);
+}
+.kali-tok-type {
+  color: var(--kali-syn-type);
+}
+.kali-tok-fn {
+  color: var(--kali-syn-fn);
+}
+.kali-tok-string {
+  color: var(--kali-syn-str);
+}
+.kali-tok-number {
+  color: var(--kali-syn-num);
+}
+.kali-tok-comment {
+  color: var(--kali-syn-comment);
+  font-style: italic;
+}
+.kali-tok-op {
+  color: var(--kali-syn-op);
 }
 
 ::-webkit-scrollbar {

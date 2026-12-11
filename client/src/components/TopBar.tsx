@@ -1,4 +1,4 @@
-import { Command, Moon, Sun } from 'lucide-react';
+import { Command, Moon, PanelRight, Sun } from 'lucide-react';
 import type { WorkspaceView } from '../types/ide';
 
 interface TopBarProps {
@@ -7,6 +7,8 @@ interface TopBarProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onOpenPalette: () => void;
+  inspectorOpen?: boolean;
+  onToggleInspector?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
@@ -23,9 +25,11 @@ export function TopBar({
   theme,
   onToggleTheme,
   onOpenPalette,
+  inspectorOpen,
+  onToggleInspector,
 }: TopBarProps) {
   return (
-    <header className="kali-panel-3d relative z-20 flex h-12 shrink-0 items-center justify-between gap-8 border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-5">
+    <header className="kali-panel-3d relative z-20 flex h-12 shrink-0 items-center justify-between gap-6 border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-5">
       {/* Zone 1: Clean single-element brand wordmark */}
       <button
         type="button"
@@ -62,8 +66,24 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Zone 3: Theme switcher + primary Command Palette action */}
+      {/* Zone 3: Theme switcher + Context toggle + Command Palette */}
       <div className="flex items-center gap-2 shrink-0">
+        {activeView === 'agent' && onToggleInspector && (
+          <button
+            type="button"
+            onClick={onToggleInspector}
+            title={inspectorOpen ? 'Hide Context & Checks panel' : 'Show Context & Checks panel'}
+            className={`kali-card-3d flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+              inspectorOpen
+                ? 'border-[var(--kali-accent)] text-[var(--kali-text)]'
+                : 'border-[var(--kali-border)] text-[var(--kali-text-muted)] hover:border-[var(--kali-border-strong)] hover:text-[var(--kali-text)]'
+            }`}
+          >
+            <PanelRight className="h-3.5 w-3.5" />
+            <span>Context</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onToggleTheme}

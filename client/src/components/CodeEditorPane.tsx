@@ -1,6 +1,11 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Save, Search, Terminal, X } from 'lucide-react';
 import type { AgentRole, OpenTab } from '../types/ide';
+import {
+  inferLanguageFromPath,
+  syntaxClassForKind,
+  tokenizeCodeLine,
+} from '../utils/syntax';
 
 interface CodeEditorPaneProps {
   tabs: OpenTab[];
@@ -36,10 +41,23 @@ export function CodeEditorPane({
   const [saving, setSaving] = useState(false);
   const [cursorInfo, setCursorInfo] = useState({ line: 1, col: 1 });
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const highlightPreRef = useRef<HTMLPreElement | null>(null);
+  const gutterRef = useRef<HTMLDivElement | null>(null);
 
   const activeTab = tabs.find((t) => t.path === activeTabPath) ?? null;
   const isDirty = activeTab ? activeTab.content !== activeTab.savedContent : false;
-  const lines = activeTab ? activeTab.content.split('\n') : [];
+  const lines = useMemo(() => (activeTab ? activeTab.content.split('\n') : []), [activeTab]);
+  const activeLang = useMemo(
+    () => (activeTab ? inferLanguageFromPath(activeTab.path) : 'text'),
+    [activeTab]
+  );
+
+  const highlightedLines = useMemo(() => {
+    if (!activeTab) return [];
+    // Cap per-line tokenization for huge files to keep typing instantaneous
+    const capped = lines.length > 2500 ? lines.slice(0, 2500) : lines;
+    return capped.map((ln) => tokenizeCodeLine(ln, activeLang));
+  }, [activeTab, lines, activeLang]);
 
   const handleSave = async () => {
     if (!activeTab || saving) return;
@@ -68,6 +86,18 @@ export function CodeEditorPane({
     setCursorInfo({ line: split.length, col: split[split.length - 1].length + 1 });
   };
 
+  const syncScroll = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    if (highlightPreRef.current) {
+      highlightPreRef.current.scrollTop = el.scrollTop;
+      highlightPreRef.current.scrollLeft = el.scrollLeft;
+    }
+    if (gutterRef.current) {
+      gutterRef.current.scrollTop = el.scrollTop;
+    }
+  };
+
   const handleReplaceAll = () => {
     if (!activeTab || !findQuery) return;
     onChangeContent(activeTab.path, activeTab.content.split(findQuery).join(replaceQuery));
@@ -90,7 +120,7 @@ export function CodeEditorPane({
           <button
             type="button"
             onClick={onCloseDiff}
-            className="rounded-md border border-[var(--kali-border)] px-2.5 py-1 text-xs text-[var(--kali-text-muted)] hover:text-[var(--kali-text)]"
+            className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs text-[var(--kali-text-muted)] hover:text-[var(--kali-text)] whitespace-nowrap"
           >
             Back to Editor
           </button>
@@ -130,7 +160,7 @@ export function CodeEditorPane({
             return (
               <div
                 key={tab.path}
-                className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'border-[var(--kali-accent)] bg-[var(--kali-editor-bg)] font-medium text-[var(--kali-text)]'
                     : 'border-transparent text-[var(--kali-text-muted)] hover:bg-[var(--kali-surface-alt)] hover:text-[var(--kali-text)]'
@@ -166,7 +196,11 @@ export function CodeEditorPane({
               disabled={!isDirty || saving}
               onClick={() => void handleSave()}
               title="Save file (Ctrl+S)"
-              className="flex items-center gap-1 rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text)] hover:border-[var(--kali-border-strong)] disabled:opacity-45 whitespace-nowrap"
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap disabled:opacity-45 ${
+                isDirty
+                  ? 'kali-btn-primary-3d text-white'
+                  : 'border border-[var(--kali-border)] bg-[var(--kali-surface)] text-[var(--kali-text)] hover:border-[var(--kali-border-strong)]'
+              }`}
             >
               <Save className="h-3 w-3" />
               <span>{saving ? 'Saving...' : 'Save'}</span>
@@ -185,6 +219,20 @@ export function CodeEditorPane({
               className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text-muted)] hover:border-[var(--kali-border-strong)] hover:text-[var(--kali-text)] whitespace-nowrap"
             >
               Explain
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onTriggerAgentAction(
+                  activeTab.name,
+                  getSelectionOrAll(),
+                  `Refactor \`${activeTab.name}\` to improve clarity, error handling, and modularity while preserving exact interfaces.`,
+                  'code'
+                )
+              }
+              className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface)] px-2.5 py-1 text-xs font-medium text-[var(--kali-text-muted)] hover:border-[var(--kali-border-strong)] hover:text-[var(--kali-text)] whitespace-nowrap"
+            >
+              Refactor
             </button>
             <button
               type="button"
@@ -240,7 +288,7 @@ export function CodeEditorPane({
           >
             Replace All
           </button>
-          <span className="font-mono text-xs text-[var(--kali-text-muted)]">
+          <span className="font-mono text-xs tabular-nums text-[var(--kali-text-muted)]">
             {findQuery ? `${matchCount} match${matchCount === 1 ? '' : 'es'}` : ''}
           </span>
           <button
@@ -253,38 +301,107 @@ export function CodeEditorPane({
         </div>
       )}
 
-      {/* Editor Surface */}
+      {/* Editor Surface with synchronized syntax highlight overlay */}
       {activeTab ? (
         <>
-          <div className="kali-well-3d flex min-h-0 flex-1 overflow-auto font-mono text-xs leading-5">
-            <div className="select-none border-r border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-3 py-3 text-right text-[var(--kali-text-faint)]">
+          <div className="kali-well-3d relative flex min-h-0 flex-1 overflow-hidden bg-[var(--kali-editor-bg)] font-mono text-xs leading-5">
+            <div
+              ref={gutterRef}
+              className="w-12 shrink-0 select-none overflow-hidden border-r border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-2.5 py-3 text-right font-mono tabular-nums"
+            >
               {lines.map((_, i) => (
-                <div key={i}>{i + 1}</div>
+                <div
+                  key={i}
+                  className={
+                    i + 1 === cursorInfo.line
+                      ? 'font-semibold text-[var(--kali-text)]'
+                      : 'text-[var(--kali-text-faint)]'
+                  }
+                >
+                  {i + 1}
+                </div>
               ))}
             </div>
-            <textarea
-              ref={textareaRef}
-              value={activeTab.content}
-              onChange={(e) => onChangeContent(activeTab.path, e.target.value)}
-              onClick={updateCursor}
-              onKeyUp={updateCursor}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-                  e.preventDefault();
-                  void handleSave();
-                } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-                  e.preventDefault();
-                  setFindOpen(true);
-                }
-              }}
-              spellCheck={false}
-              className="min-h-full w-full flex-1 resize-none bg-[var(--kali-editor-bg)] p-3 font-mono text-xs leading-5 text-[var(--kali-text)] outline-none"
-            />
+
+            <div className="relative min-w-0 flex-1 overflow-hidden">
+              {/* Syntax-highlighted mirror layer */}
+              <pre
+                ref={highlightPreRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre p-3 font-mono text-xs leading-5 text-[var(--kali-text)]"
+              >
+                {lines.map((rawLine, idx) => {
+                  const isActiveLine = idx + 1 === cursorInfo.line;
+                  const toks = highlightedLines[idx];
+                  return (
+                    <div
+                      key={idx}
+                      className={isActiveLine ? 'bg-[var(--kali-current-line)]' : undefined}
+                    >
+                      {toks ? (
+                        toks.map((tok, tIdx) => {
+                          const cls = syntaxClassForKind(tok.kind);
+                          return cls ? (
+                            <span key={tIdx} className={cls}>
+                              {tok.text}
+                            </span>
+                          ) : (
+                            <span key={tIdx}>{tok.text}</span>
+                          );
+                        })
+                      ) : (
+                        <span>{rawLine}</span>
+                      )}
+                      {rawLine.length === 0 ? '\u200b' : null}
+                    </div>
+                  );
+                })}
+              </pre>
+
+              {/* Editable textarea layer */}
+              <textarea
+                ref={textareaRef}
+                value={activeTab.content}
+                onChange={(e) => onChangeContent(activeTab.path, e.target.value)}
+                onScroll={syncScroll}
+                onClick={updateCursor}
+                onKeyUp={updateCursor}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                    e.preventDefault();
+                    void handleSave();
+                  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+                    e.preventDefault();
+                    setFindOpen(true);
+                  } else if (e.key === 'Tab' && !e.shiftKey) {
+                    e.preventDefault();
+                    const el = e.currentTarget;
+                    const start = el.selectionStart;
+                    const end = el.selectionEnd;
+                    const indent = activeLang === 'python' ? '    ' : '  ';
+                    const updated =
+                      activeTab.content.slice(0, start) +
+                      indent +
+                      activeTab.content.slice(end);
+                    onChangeContent(activeTab.path, updated);
+                    window.requestAnimationFrame(() => {
+                      if (textareaRef.current) {
+                        textareaRef.current.selectionStart = start + indent.length;
+                        textareaRef.current.selectionEnd = start + indent.length;
+                      }
+                    });
+                  }
+                }}
+                spellCheck={false}
+                wrap="off"
+                className="relative z-10 h-full w-full resize-none overflow-auto bg-transparent p-3 font-mono text-xs leading-5 text-transparent caret-[var(--kali-text)] selection:bg-[var(--kali-selection)]/60 outline-none"
+              />
+            </div>
           </div>
           <div className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-4 text-[11px] text-[var(--kali-text-muted)]">
             <span className="truncate font-mono">{activeTab.path}</span>
-            <span className="font-mono">
-              Ln {cursorInfo.line}, Col {cursorInfo.col} · {lines.length} lines
+            <span className="font-mono tabular-nums">
+              {activeLang} · Ln {cursorInfo.line}, Col {cursorInfo.col} · {lines.length} lines
               {isDirty ? ' · Unsaved' : ' · Saved'}
             </span>
           </div>

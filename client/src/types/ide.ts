@@ -10,6 +10,15 @@ export type AgentRole =
   | 'documentation';
 export type PermissionMode = 'supervised' | 'trusted' | 'autonomous';
 
+export type ModelRoleKey =
+  | 'coding_agent'
+  | 'fast_assistant'
+  | 'code_review'
+  | 'prompt_enhancement'
+  | 'documentation';
+
+export type RoleModelsMap = Partial<Record<ModelRoleKey, string>>;
+
 export interface TreeEntry {
   name: string;
   path: string;
@@ -72,6 +81,51 @@ export interface OllamaStatus {
   error?: string;
 }
 
+export interface HardwareSnapshot {
+  os: string;
+  cpu: string;
+  cpuCores: number | null;
+  ramTotalBytes: number | null;
+  ramFreeBytes: number | null;
+  diskFreeBytes: number | null;
+  gpus: Array<{ name: string; vramBytes: number | null; vendor: string }>;
+  gpuName: string;
+  gpuVramBytes: number | null;
+  acceleration: string;
+  notes: string[];
+}
+
+export interface CatalogModelProfile {
+  id: string;
+  label: string;
+  family: string;
+  parameterBillions: number;
+  diskGb: number;
+  ramGbMin: number;
+  vramGbMin: number;
+  contextLength: number;
+  outputLimit: number;
+  toolCalling: 'candidate' | 'limited' | 'none';
+  intendedUse: string;
+  notes: string;
+  recommendedRoles: ModelRoleKey[];
+  default?: boolean;
+  fitStatus: 'compatible' | 'unknown' | 'too_heavy';
+  fitReasons: string[];
+  installed: boolean;
+}
+
+export interface ToolValidationRecord {
+  ok: boolean;
+  model: string;
+  sawToolCall: boolean;
+  toolName: string;
+  argumentsValid: boolean;
+  latencyMs: number;
+  error?: string;
+  checkedAt: string;
+}
+
 export interface KiloRule {
   scope: string;
   name: string;
@@ -103,7 +157,11 @@ export interface KiloStatus {
     installed: boolean;
     version: string | null;
     authStatus: string;
+    acpSupported?: boolean;
     models: string[];
+    freeModels?: string[];
+    ollamaModels?: string[];
+    otherModels?: string[];
   };
 }
 
@@ -115,6 +173,7 @@ export interface ToolCardItem {
   output?: string;
   modifiedPath?: string;
   diff?: string;
+  durationMs?: number;
 }
 
 export interface BackupSnapshot {
@@ -135,13 +194,37 @@ export interface ChatMessage {
   usage?: {
     promptTokens?: number;
     evalTokens?: number;
+    latencyMs?: number;
+    tokensPerSec?: number;
   };
 }
 
 export interface ContextAttachment {
   id: string;
   label: string;
+  path?: string;
+  kind?: 'file' | 'diff' | 'tree' | 'rules' | 'selection';
   content: string;
+}
+
+export interface WorkspaceContextSummary {
+  rootName: string;
+  fileCount: number;
+  dirCount: number;
+  totalBytes: number;
+  languages: Array<{ ext: string; files: number }>;
+  keyFiles: string[];
+  rulesCount: number;
+  mcpCount: number;
+}
+
+export interface WorkspaceCommandResult {
+  ok: boolean;
+  command: string;
+  exitCode: number;
+  durationMs: number;
+  stdout: string;
+  stderr: string;
 }
 
 export interface ChatSession {

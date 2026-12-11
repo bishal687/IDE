@@ -3,6 +3,7 @@ import { GitFork, MessageSquarePlus, Trash2 } from 'lucide-react';
 import { ChatAgentPane } from './components/ChatAgentPane';
 import { CodeEditorPane } from './components/CodeEditorPane';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
+import { ContextInspectorPane } from './components/ContextInspectorPane';
 import { ModelsAndKiloView } from './components/ModelsAndKiloView';
 import { SidebarExplorer } from './components/SidebarExplorer';
 import { TopBar } from './components/TopBar';
@@ -10,22 +11,30 @@ import { WorkspaceArchitecture3D } from './components/WorkspaceArchitecture3D';
 import type {
   AgentMode,
   AgentRole,
+  CatalogModelProfile,
   ChatBackend,
   ChatMessage,
   ChatSession,
   ContextAttachment,
   GitStatusState,
+  HardwareSnapshot,
   KiloStatus,
+  ModelRoleKey,
   OllamaStatus,
   OpenTab,
   PermissionMode,
+  RoleModelsMap,
+  ToolValidationRecord,
   TreeEntry,
+  WorkspaceContextSummary,
   WorkspaceView,
 } from './types/ide';
 
 const STORAGE_SESSIONS_KEY = 'kali_ide_sessions_v1';
 const STORAGE_THEME_KEY = 'kali_ide_theme';
 const STORAGE_OLLAMA_URL_KEY = 'kali_ide_ollama_url';
+const STORAGE_ROLE_MODELS_KEY = 'kali_ide_role_models_v1';
+const STORAGE_TOOL_VALIDATIONS_KEY = 'kali_ide_tool_validations_v1';
 
 function createEmptySession(
   model = 'qwen2.5-coder:7b',
@@ -75,6 +84,9 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<WorkspaceView>('agent');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : true
+  );
 
   const [workspaceRootName, setWorkspaceRootName] = useState('IDE');
   const [tree, setTree] = useState<TreeEntry[]>([]);
@@ -85,6 +97,27 @@ export default function App() {
   });
   const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
   const [kiloStatus, setKiloStatus] = useState<KiloStatus | null>(null);
+  const [hardware, setHardware] = useState<HardwareSnapshot | null>(null);
+  const [catalog, setCatalog] = useState<CatalogModelProfile[]>([]);
+  const [workspaceContext, setWorkspaceContext] = useState<WorkspaceContextSummary | null>(null);
+
+  const [roleModels, setRoleModels] = useState<RoleModelsMap>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_ROLE_MODELS_KEY);
+      return raw ? (JSON.parse(raw) as RoleModelsMap) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [toolValidations, setToolValidations] = useState<Record<string, ToolValidationRecord>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_TOOL_VALIDATIONS_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, ToolValidationRecord>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [attachments, setAttachments] = useState<ContextAttachment[]>([]);
 
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
@@ -143,12 +176,35 @@ export default function App() {
     }
   }, [sessions]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ROLE_MODELS_KEY, JSON.stringify(roleModels));
+    } catch {
+      // ignore
+    }
+  }, [roleModels]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_TOOL_VALIDATIONS_KEY, JSON.stringify(toolValidations));
+    } catch {
+      // ignore
+    }
+  }, [toolValidations]);
+
   const fetchTree = useCallback(async () => {
     const res = await fetch('/api/workspace/tree');
     if (res.ok) {
       const data = (await res.json()) as { rootName?: string; tree?: TreeEntry[] };
       if (data.rootName) setWorkspaceRootName(data.rootName);
       if (Array.isArray(data.tree)) setTree(data.tree);
+    }
+  }, []);
+
+  const fetchWorkspaceContext = useCallback(async () => {
+    const res = await fetch('/api/workspace/context');
+    if (res.ok) {
+      setWorkspaceContext((await res.json()) as WorkspaceContextSummary);
     }
   }, []);
 
@@ -161,13 +217,16 @@ export default function App() {
   }, []);
 
   const fetchOllamaAndKilo = useCallback(async () => {
-    const [oRes, kRes] = await Promise.all([
+    const [oRes, kRes, cRes] = await Promise.all([
       fetch(`/api/ollama/status?baseUrl=${encodeURIComponent(ollamaBaseUrl)}`),
       fetch('/api/kilo/status'),
+      fetch(`/api/ollama/catalog?baseUrl=${encodeURIComponent(ollamaBaseUrl)}`),
     ]);
+    let ollamaReachable = false;
     if (oRes.ok) {
       const oData = (await oRes.json()) as OllamaStatus;
       setOllamaStatus(oData);
+      ollamaReachable = Boolean(oData.reachable && oData.models.length > 0);
       if (oData.models.length > 0 && activeSession && activeSession.messages.length === 0) {
         const firstModel = oData.models[0].name || oData.models[0].model;
         if (firstModel && activeSession.model === 'qwen2.5-coder:7b') {
@@ -178,13 +237,37 @@ export default function App() {
       }
     }
     if (kRes.ok) {
-      setKiloStatus((await kRes.json()) as KiloStatus);
+      const kData = (await kRes.json()) as KiloStatus;
+      setKiloStatus(kData);
+      if (
+        !ollamaReachable &&
+        kData.cli?.installed &&
+        (kData.cli.freeModels?.length ?? 0) > 0 &&
+        activeSession &&
+        activeSession.messages.length === 0 &&
+        activeSession.model === 'qwen2.5-coder:7b'
+      ) {
+        const freeModel = kData.cli!.freeModels![0];
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSession.id ? { ...s, backend: 'kilo', model: freeModel } : s
+          )
+        );
+      }
+    }
+    if (cRes.ok) {
+      const cData = (await cRes.json()) as {
+        hardware?: HardwareSnapshot;
+        catalog?: CatalogModelProfile[];
+      };
+      if (cData.hardware) setHardware(cData.hardware);
+      if (Array.isArray(cData.catalog)) setCatalog(cData.catalog);
     }
   }, [ollamaBaseUrl, activeSession]);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([fetchTree(), fetchGit(), fetchOllamaAndKilo()]);
-  }, [fetchTree, fetchGit, fetchOllamaAndKilo]);
+    await Promise.all([fetchTree(), fetchGit(), fetchOllamaAndKilo(), fetchWorkspaceContext()]);
+  }, [fetchTree, fetchGit, fetchOllamaAndKilo, fetchWorkspaceContext]);
 
   const openFile = useCallback(
     async (relPath: string) => {
@@ -359,6 +442,95 @@ export default function App() {
 
   const workspaceSummary = useMemo(() => summarizeTree(tree), [tree]);
 
+  const upsertAttachment = useCallback((att: ContextAttachment) => {
+    setAttachments((prev) => [...prev.filter((a) => a.id !== att.id), att]);
+  }, []);
+
+  const handleAttachFile = useCallback(
+    async (relPath: string) => {
+      const openExisting = tabs.find((t) => t.path === relPath);
+      if (openExisting) {
+        upsertAttachment({
+          id: `ctx-file-${openExisting.path}`,
+          label: openExisting.name,
+          path: openExisting.path,
+          kind: 'file',
+          content: `File: ${openExisting.path}\n\`\`\`\n${openExisting.content.slice(0, 12000)}\n\`\`\``,
+        });
+        return;
+      }
+      const res = await fetch(`/api/workspace/file?path=${encodeURIComponent(relPath)}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { path: string; content: string };
+      const name = data.path.split('/').pop() || data.path;
+      upsertAttachment({
+        id: `ctx-file-${data.path}`,
+        label: name,
+        path: data.path,
+        kind: 'file',
+        content: `File: ${data.path}\n\`\`\`\n${data.content.slice(0, 12000)}\n\`\`\``,
+      });
+    },
+    [tabs, upsertAttachment]
+  );
+
+  const handleAttachQuick = useCallback(
+    async (kind: 'active_file' | 'git_diff' | 'tree' | 'kilo_rules') => {
+      if (kind === 'active_file') {
+        if (!activeTab) return;
+        upsertAttachment({
+          id: `ctx-file-${activeTab.path}`,
+          label: activeTab.name,
+          path: activeTab.path,
+          kind: 'file',
+          content: `File: ${activeTab.path}\n\`\`\`\n${activeTab.content.slice(0, 12000)}\n\`\`\``,
+        });
+        return;
+      }
+      if (kind === 'git_diff') {
+        const res = await fetch('/api/git/diff');
+        if (res.ok) {
+          const data = (await res.json()) as { diff?: string };
+          const diffText = (data.diff || '').trim() || '(no uncommitted git diff)';
+          upsertAttachment({
+            id: 'ctx-git-diff',
+            label: 'Git Diff',
+            kind: 'diff',
+            content: `Git Diff:\n\`\`\`diff\n${diffText.slice(0, 12000)}\n\`\`\``,
+          });
+        }
+        return;
+      }
+      if (kind === 'tree') {
+        upsertAttachment({
+          id: 'ctx-tree',
+          label: `${workspaceRootName} Tree`,
+          kind: 'tree',
+          content: `Workspace structure (${workspaceRootName}):\n${workspaceSummary}`,
+        });
+        return;
+      }
+      if (kind === 'kilo_rules') {
+        const rules = kiloStatus?.rules ?? [];
+        const combined = rules.length
+          ? rules.map((r) => `## ${r.relPath}\n${r.content}`).join('\n\n')
+          : 'No Kilo rules or AGENTS.md files discovered.';
+        upsertAttachment({
+          id: 'ctx-kilo-rules',
+          label: 'Kilo Rules',
+          kind: 'rules',
+          content: combined.slice(0, 10000),
+        });
+      }
+    },
+    [activeTab, workspaceRootName, workspaceSummary, kiloStatus, upsertAttachment]
+  );
+
+  const attachedPaths = useMemo(
+    () => attachments.map((a) => a.path).filter((p): p is string => Boolean(p)),
+    [attachments]
+  );
+
   const paletteCommands: PaletteCommand[] = useMemo(
     () => [
       { id: 'view-agent', label: 'Switch to Workspace (Chat + Editor)', run: () => setActiveView('agent') },
@@ -366,6 +538,7 @@ export default function App() {
       { id: 'view-spatial', label: 'Switch to 3D Spatial Architecture', run: () => setActiveView('spatial') },
       { id: 'view-models', label: 'Open Ollama & Kilo Manager', run: () => setActiveView('models') },
       { id: 'view-history', label: 'Open Session History', run: () => setActiveView('history') },
+      { id: 'toggle-inspector', label: 'Toggle Context & Checks Inspector', run: () => setInspectorOpen((v) => !v) },
       { id: 'new-session', label: 'Start New AI Chat Session', run: handleNewSession },
       { id: 'toggle-theme', label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
       { id: 'git-diff', label: 'View Uncommitted Git Diff', run: () => void handleOpenDiff() },
@@ -383,6 +556,8 @@ export default function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onOpenPalette={() => setPaletteOpen(true)}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={() => setInspectorOpen((v) => !v)}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -391,7 +566,9 @@ export default function App() {
             rootName={workspaceRootName}
             tree={tree}
             activeFilePath={activeTabPath}
+            attachedPaths={attachedPaths}
             onOpenFile={(p) => void openFile(p)}
+            onAttachFile={(p) => void handleAttachFile(p)}
             onCreateFile={handleCreateFile}
             gitStatus={gitStatus}
             onRefreshGit={() => void fetchGit()}
@@ -432,6 +609,15 @@ export default function App() {
               activeTab={activeTab}
               workspaceRootName={workspaceRootName}
               workspaceSummary={workspaceSummary}
+              attachments={attachments}
+              onAttachQuick={handleAttachQuick}
+              onRemoveAttachment={(id) =>
+                setAttachments((prev) => prev.filter((a) => a.id !== id))
+              }
+              onClearAttachments={() => setAttachments([])}
+              roleModels={roleModels}
+              inspectorOpen={inspectorOpen}
+              onToggleInspector={() => setInspectorOpen((v) => !v)}
               backend={activeSession.backend}
               onChangeBackend={(b) => updateActiveSession((s) => ({ ...s, backend: b }))}
               model={activeSession.model}
@@ -484,18 +670,39 @@ export default function App() {
               }
               onSaveTab={handleSaveTab}
               onTriggerAgentAction={(label, code, prompt, targetRole) => {
+                upsertAttachment({
+                  id: `ctx-${label}`,
+                  label,
+                  kind: 'selection',
+                  content: `Code from ${label}:\n\`\`\`\n${code}\n\`\`\``,
+                });
                 setQueuedPrompt({
                   id: `q-${Date.now()}`,
                   text: prompt,
                   role: targetRole,
-                  attachment: {
-                    id: `ctx-${label}`,
-                    label,
-                    content: `Code from ${label}:\n\`\`\`\n${code}\n\`\`\``,
-                  },
                 });
               }}
             />
+
+            {inspectorOpen && (
+              <ContextInspectorPane
+                activeTab={activeTab}
+                attachments={attachments}
+                onAttachQuick={handleAttachQuick}
+                onAttachFile={handleAttachFile}
+                onRemoveAttachment={(id) =>
+                  setAttachments((prev) => prev.filter((a) => a.id !== id))
+                }
+                onClearAttachments={() => setAttachments([])}
+                workspaceContext={workspaceContext}
+                onRefreshContext={fetchWorkspaceContext}
+                onOpenFile={(p) => void openFile(p)}
+                kiloStatus={kiloStatus}
+                messages={activeSession.messages}
+                onOpenModelsView={() => setActiveView('models')}
+                onClose={() => setInspectorOpen(false)}
+              />
+            )}
           </div>
         )}
 
@@ -521,15 +728,16 @@ export default function App() {
             }
             onSaveTab={handleSaveTab}
             onTriggerAgentAction={(label, code, prompt, targetRole) => {
+              upsertAttachment({
+                id: `ctx-${label}`,
+                label,
+                kind: 'selection',
+                content: `Code from ${label}:\n\`\`\`\n${code}\n\`\`\``,
+              });
               setQueuedPrompt({
                 id: `q-${Date.now()}`,
                 text: prompt,
                 role: targetRole,
-                attachment: {
-                  id: `ctx-${label}`,
-                  label,
-                  content: `Code from ${label}:\n\`\`\`\n${code}\n\`\`\``,
-                },
               });
               setActiveView('agent');
             }}
@@ -549,15 +757,17 @@ export default function App() {
             onOpenFile={(p) => void openFile(p)}
             onOpenDiff={(p) => void handleOpenDiff(p)}
             onAskAboutNode={(label, targetPath) => {
+              upsertAttachment({
+                id: `spatial-${targetPath}`,
+                label: targetPath,
+                path: targetPath,
+                kind: 'file',
+                content: `Selected 3D spatial node: ${targetPath}`,
+              });
               setQueuedPrompt({
                 id: `q-3d-${Date.now()}`,
                 text: `Analyze \`${targetPath}\` (${label}) in this workspace: explain its architecture, responsibilities, and any improvements.`,
                 role: 'architect',
-                attachment: {
-                  id: `spatial-${targetPath}`,
-                  label: targetPath,
-                  content: `Selected 3D spatial node: ${targetPath}`,
-                },
               });
               setActiveView('agent');
             }}
@@ -571,6 +781,16 @@ export default function App() {
             onChangeOllamaBaseUrl={setOllamaBaseUrl}
             ollamaStatus={ollamaStatus}
             kiloStatus={kiloStatus}
+            hardware={hardware}
+            catalog={catalog}
+            toolValidations={toolValidations}
+            onSaveToolValidation={(rec) =>
+              setToolValidations((prev) => ({ ...prev, [rec.model]: rec }))
+            }
+            roleModels={roleModels}
+            onChangeRoleModel={(roleKey: ModelRoleKey, modelName: string) =>
+              setRoleModels((prev) => ({ ...prev, [roleKey]: modelName }))
+            }
             activeChatModel={activeSession?.model || ''}
             onUseModelInChat={(modelName, targetBackend) => {
               updateActiveSession((s) => ({
@@ -599,7 +819,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleNewSession}
-                  className="flex items-center gap-1.5 rounded-md bg-[var(--kali-accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--kali-accent-soft)]"
+                  className="kali-btn-primary-3d flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium text-white"
                 >
                   <MessageSquarePlus className="h-3.5 w-3.5" />
                   <span>New Session</span>

@@ -1064,6 +1064,7 @@ class MainWindow(QMainWindow):
         self.chat_panel.agent_changes_updated.connect(self._show_changes_dock)
         self.chat_panel.agent_files_changed.connect(self._refresh_agent_files)
         self.changes_panel.file_open_requested.connect(self.editor_tabs.open_file)
+        self.preview_panel.file_open_requested.connect(self.editor_tabs.open_file)
         self.automation_panel.workflow_run_requested.connect(self._run_automation_workflow)
         self.local_models_panel.status_changed.connect(self._on_local_models_status)
         self.local_models_panel.model_selected.connect(self._on_local_model_selected)
@@ -1259,6 +1260,8 @@ class MainWindow(QMainWindow):
         self.chat_panel.apply_theme(tokens)
         self.git_panel.apply_theme(tokens)
         self.activity_panel.apply_theme(tokens)
+        if hasattr(self.preview_panel, "apply_theme"):
+            self.preview_panel.apply_theme(tokens)
         if hasattr(self.changes_panel, "apply_theme"):
             self.changes_panel.apply_theme(tokens)
 
@@ -1296,6 +1299,20 @@ class MainWindow(QMainWindow):
         self.terminal.set_cwd(str(root))
         self.git_panel.set_cwd(str(root))
         self.changes_panel.set_project_root(str(root))
+        try:
+            modified_paths: set[str] = set()
+            from aura.integrations.git import GitAdapter
+
+            git = GitAdapter(str(root))
+            if git.is_repo():
+                modified_paths = {e.path for e in git.status().entries}
+            self.preview_panel.set_workspace(
+                str(root),
+                git_modified_paths=modified_paths,
+                model_text=self._model_status_text(),
+            )
+        except Exception:
+            pass
         try:
             self.local_models_panel.set_workspace_root(str(root))
             self.local_models_panel.refresh()

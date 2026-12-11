@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -328,11 +328,448 @@ async function discoverKiloRules(): Promise<
   return found;
 }
 
+interface CatalogProfileSpec {
+  id: string;
+  label: string;
+  family: string;
+  parameterBillions: number;
+  diskGb: number;
+  ramGbMin: number;
+  vramGbMin: number;
+  contextLength: number;
+  outputLimit: number;
+  toolCalling: 'candidate' | 'limited' | 'none';
+  intendedUse: string;
+  notes: string;
+  recommendedRoles: Array<'coding_agent' | 'fast_assistant' | 'code_review' | 'prompt_enhancement' | 'documentation'>;
+  default?: boolean;
+}
+
+const CURATED_MODEL_CATALOG: CatalogProfileSpec[] = [
+  {
+    id: 'qwen3-coder:30b',
+    label: 'Qwen3 Coder 30B (Kilo recommended)',
+    family: 'qwen3-coder',
+    parameterBillions: 30,
+    diskGb: 18,
+    ramGbMin: 32,
+    vramGbMin: 24,
+    contextLength: 32768,
+    outputLimit: 8192,
+    toolCalling: 'candidate',
+    intendedUse: 'Primary coding agent candidate for large repos and multi-step tool use.',
+    notes: 'High-capability open coding model; validate tool calling on target hardware.',
+    recommendedRoles: ['coding_agent', 'code_review'],
+  },
+  {
+    id: 'devstral:24b',
+    label: 'Devstral 24B (agent alternative)',
+    family: 'devstral',
+    parameterBillions: 24,
+    diskGb: 14,
+    ramGbMin: 32,
+    vramGbMin: 20,
+    contextLength: 32768,
+    outputLimit: 8192,
+    toolCalling: 'candidate',
+    intendedUse: 'Strong software engineering agent alternative for tool loops.',
+    notes: 'Verify tool-calling reliability before making it default.',
+    recommendedRoles: ['coding_agent'],
+  },
+  {
+    id: 'qwen2.5-coder:14b',
+    label: 'Qwen2.5 Coder 14B',
+    family: 'qwen2.5-coder',
+    parameterBillions: 14,
+    diskGb: 9,
+    ramGbMin: 20,
+    vramGbMin: 12,
+    contextLength: 32768,
+    outputLimit: 8192,
+    toolCalling: 'candidate',
+    intendedUse: 'Balanced mid-size coding agent for 16–24 GB VRAM machines.',
+    notes: 'Sweet spot for multi-file edits and local tool calling.',
+    recommendedRoles: ['coding_agent', 'code_review'],
+  },
+  {
+    id: 'qwen2.5-coder:7b',
+    label: 'Qwen2.5 Coder 7B (default free)',
+    family: 'qwen2.5-coder',
+    parameterBillions: 7,
+    diskGb: 5,
+    ramGbMin: 16,
+    vramGbMin: 8,
+    contextLength: 32768,
+    outputLimit: 4096,
+    toolCalling: 'limited',
+    intendedUse: 'Practical default local coding model for 8 GB VRAM / 16 GB RAM hosts.',
+    notes: 'Fast everyday local coding; run tool validation before autonomous loops.',
+    recommendedRoles: ['coding_agent', 'fast_assistant'],
+    default: true,
+  },
+  {
+    id: 'qwen2.5-coder:3b',
+    label: 'Qwen2.5 Coder 3B (fast)',
+    family: 'qwen2.5-coder',
+    parameterBillions: 3,
+    diskGb: 2.5,
+    ramGbMin: 8,
+    vramGbMin: 4,
+    contextLength: 32768,
+    outputLimit: 4096,
+    toolCalling: 'limited',
+    intendedUse: 'Low-latency assistant for quick Q&A, explanations, and prompt refinement.',
+    notes: 'Runs quickly even on modest laptops or CPU fallback.',
+    recommendedRoles: ['fast_assistant', 'prompt_enhancement'],
+  },
+  {
+    id: 'qwen2.5-coder:1.5b',
+    label: 'Qwen2.5 Coder 1.5B (ultra-fast)',
+    family: 'qwen2.5-coder',
+    parameterBillions: 1.5,
+    diskGb: 1.1,
+    ramGbMin: 4,
+    vramGbMin: 2,
+    contextLength: 32768,
+    outputLimit: 2048,
+    toolCalling: 'limited',
+    intendedUse: 'Instant prompt enhancement and ultra-fast inline answers.',
+    notes: 'Minimal footprint; assign to Prompt Enhancement for snappy workflow.',
+    recommendedRoles: ['prompt_enhancement', 'fast_assistant'],
+  },
+  {
+    id: 'deepseek-r1:8b',
+    label: 'DeepSeek R1 8B (reasoning)',
+    family: 'deepseek-r1',
+    parameterBillions: 8,
+    diskGb: 5,
+    ramGbMin: 16,
+    vramGbMin: 8,
+    contextLength: 32768,
+    outputLimit: 8192,
+    toolCalling: 'limited',
+    intendedUse: 'Structured architecture planning, debugging analysis, and code review.',
+    notes: 'Emits reasoning trace; pair with Plan, Ask, or Code Review modes.',
+    recommendedRoles: ['code_review', 'documentation'],
+  },
+  {
+    id: 'codestral:22b',
+    label: 'Codestral 22B',
+    family: 'codestral',
+    parameterBillions: 22,
+    diskGb: 13,
+    ramGbMin: 24,
+    vramGbMin: 16,
+    contextLength: 32768,
+    outputLimit: 8192,
+    toolCalling: 'candidate',
+    intendedUse: 'High-precision code generation, refactoring, and review.',
+    notes: 'Strong code synthesis on 16+ GB VRAM.',
+    recommendedRoles: ['code_review', 'documentation'],
+  },
+  {
+    id: 'llama3.2:3b',
+    label: 'Llama 3.2 3B',
+    family: 'llama3.2',
+    parameterBillions: 3,
+    diskGb: 2,
+    ramGbMin: 8,
+    vramGbMin: 4,
+    contextLength: 128000,
+    outputLimit: 4096,
+    toolCalling: 'limited',
+    intendedUse: 'Lightweight 128k context general & documentation helper.',
+    notes: 'Long context window with very low memory footprint.',
+    recommendedRoles: ['fast_assistant', 'documentation'],
+  },
+  {
+    id: 'nomic-embed-text',
+    label: 'Nomic Embed Text (embeddings)',
+    family: 'nomic-bert',
+    parameterBillions: 0.14,
+    diskGb: 0.3,
+    ramGbMin: 2,
+    vramGbMin: 1,
+    contextLength: 8192,
+    outputLimit: 0,
+    toolCalling: 'none',
+    intendedUse: 'Local semantic embeddings (/api/embed) for codebase retrieval.',
+    notes: 'Dedicated embedding model; not used for chat completions.',
+    recommendedRoles: ['documentation'],
+  },
+];
+
+async function detectHardwareSnapshot() {
+  const cpus = os.cpus();
+  const cpuModel = cpus[0]?.model?.trim() || os.arch();
+  const ramTotalBytes = os.totalmem() || null;
+  const ramFreeBytes = os.freemem() || null;
+  let diskFreeBytes: number | null = null;
+  try {
+    const stat = await fs.statfs(WORKSPACE_ROOT);
+    diskFreeBytes = Number(stat.bavail) * Number(stat.bsize);
+  } catch {
+    diskFreeBytes = null;
+  }
+
+  const gpus: Array<{ name: string; vramBytes: number | null; vendor: string }> = [];
+  const notes: string[] = [];
+  try {
+    const { stdout } = await execFileAsync(
+      'nvidia-smi',
+      ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'],
+      { timeout: 2500 }
+    );
+    for (const line of stdout.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const [rawName, rawMem] = trimmed.split(',').map((s) => s.trim());
+      const mb = Number(rawMem);
+      gpus.push({
+        name: rawName || 'NVIDIA GPU',
+        vramBytes: Number.isFinite(mb) && mb > 0 ? Math.round(mb * 1024 * 1024) : null,
+        vendor: 'NVIDIA',
+      });
+    }
+  } catch {
+    // No nvidia-smi available
+  }
+
+  let acceleration = 'cpu-or-unknown';
+  if (gpus.some((g) => g.vendor === 'NVIDIA')) acceleration = 'cuda';
+  else if (process.platform === 'darwin' && (process.arch === 'arm64' || os.arch() === 'arm64')) {
+    acceleration = 'metal';
+  }
+  if (gpus.length === 0 && acceleration !== 'metal') {
+    notes.push('No discrete GPU detected via nvidia-smi; Ollama may run on CPU/unified RAM.');
+  }
+
+  return {
+    os: `${os.type()} ${os.release()} (${os.arch()})`,
+    cpu: cpuModel,
+    cpuCores: cpus.length || null,
+    ramTotalBytes,
+    ramFreeBytes,
+    diskFreeBytes,
+    gpus,
+    gpuName: gpus[0]?.name || '',
+    gpuVramBytes: gpus[0]?.vramBytes ?? null,
+    acceleration,
+    notes,
+  };
+}
+
+function buildCatalogWithFit(
+  hw: Awaited<ReturnType<typeof detectHardwareSnapshot>>,
+  installedNames: Set<string>
+) {
+  const ramGb = hw.ramTotalBytes ? hw.ramTotalBytes / 1024 ** 3 : null;
+  const diskGb = hw.diskFreeBytes ? hw.diskFreeBytes / 1024 ** 3 : null;
+  const vramGb = hw.gpuVramBytes ? hw.gpuVramBytes / 1024 ** 3 : null;
+
+  const list = CURATED_MODEL_CATALOG.map((p) => {
+    const reasons: string[] = [];
+    let fitStatus: 'compatible' | 'unknown' | 'too_heavy' = 'compatible';
+    if (ramGb === null) {
+      fitStatus = 'unknown';
+      reasons.push('System RAM unknown');
+    } else if (ramGb < p.ramGbMin) {
+      fitStatus = 'too_heavy';
+      reasons.push(`Needs ~${p.ramGbMin} GB RAM (detected ${ramGb.toFixed(1)} GB)`);
+    }
+    if (diskGb !== null && diskGb < p.diskGb + 4) {
+      fitStatus = 'too_heavy';
+      reasons.push(`Needs ~${p.diskGb} GB disk + headroom (${diskGb.toFixed(1)} GB free)`);
+    }
+    if (vramGb !== null && vramGb < p.vramGbMin) {
+      reasons.push(`VRAM ${vramGb.toFixed(1)} GB below preferred ${p.vramGbMin} GB; CPU offload likely`);
+    } else if (vramGb === null && p.vramGbMin >= 8) {
+      reasons.push('Discrete GPU VRAM unavailable; CPU inference may be slower');
+    }
+    return {
+      ...p,
+      fitStatus,
+      fitReasons: reasons,
+      installed: installedNames.has(p.id) || installedNames.has(`${p.id}:latest`),
+    };
+  });
+
+  const rank: Record<string, number> = { compatible: 0, unknown: 1, too_heavy: 2 };
+  list.sort(
+    (a, b) =>
+      (rank[a.fitStatus] ?? 9) - (rank[b.fitStatus] ?? 9) ||
+      (b.default ? 1 : 0) - (a.default ? 1 : 0) ||
+      a.diskGb - b.diskGb
+  );
+  return list;
+}
+
+async function summarizeWorkspaceContext(rulesCount: number, mcpCount: number) {
+  let fileCount = 0;
+  let dirCount = 0;
+  let totalBytes = 0;
+  const langMap = new Map<string, number>();
+  const keyFiles: string[] = [];
+  const candidateKeys = new Set([
+    'README.md',
+    'package.json',
+    'pyproject.toml',
+    'server.ts',
+    'client/src/App.tsx',
+    'src/aura/app.py',
+    'src/aura/ui/main_window.py',
+  ]);
+
+  async function walk(dir: string, relBase: string, depth: number) {
+    if (depth > 5 || fileCount > 1500) return;
+    let dirents;
+    try {
+      dirents = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const d of dirents) {
+      if (d.name.startsWith('.') && !['.env.example', '.kilorules', '.kilocode'].includes(d.name)) {
+        continue;
+      }
+      if (d.isDirectory()) {
+        if (IGNORED_DIRS.has(d.name)) continue;
+        dirCount++;
+        const nextRel = relBase ? `${relBase}/${d.name}` : d.name;
+        await walk(path.join(dir, d.name), nextRel, depth + 1);
+      } else if (d.isFile()) {
+        fileCount++;
+        const rel = relBase ? `${relBase}/${d.name}` : d.name;
+        if (candidateKeys.has(rel)) keyFiles.push(rel);
+        const ext = path.extname(d.name).toLowerCase() || '(no ext)';
+        langMap.set(ext, (langMap.get(ext) || 0) + 1);
+        try {
+          totalBytes += (await fs.stat(path.join(dir, d.name))).size;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  await walk(WORKSPACE_ROOT, '', 0);
+  const languages = Array.from(langMap.entries())
+    .map(([ext, files]) => ({ ext, files }))
+    .sort((a, b) => b.files - a.files)
+    .slice(0, 8);
+
+  return {
+    rootName: path.basename(WORKSPACE_ROOT),
+    fileCount,
+    dirCount,
+    totalBytes,
+    languages,
+    keyFiles: keyFiles.sort(),
+    rulesCount,
+    mcpCount,
+  };
+}
+
+const VERIFY_PRESETS: Record<string, { label: string; bin: string; args: string[] }> = {
+  tsc: { label: 'TypeScript Check', bin: 'npx', args: ['tsc', '--noEmit'] },
+  lint: { label: 'NPM Lint', bin: 'npm', args: ['run', 'lint'] },
+  build: { label: 'Vite Production Build', bin: 'npm', args: ['run', 'build'] },
+  py_tests: {
+    label: 'Python Unit Tests',
+    bin: 'python3',
+    args: ['-m', 'unittest', 'tests/unit/test_python_ide_upgrades.py', 'tests/unit/test_theme.py', '-v'],
+  },
+  git_status: { label: 'Git Status', bin: 'git', args: ['status', '--short', '-b'] },
+  git_diff: { label: 'Git Diff Stat', bin: 'git', args: ['diff', '--stat'] },
+};
+
+const SAFE_COMMAND_BINS = new Set(['npm', 'npx', 'node', 'python3', 'pytest', 'git', 'ls', 'wc']);
+const DISALLOWED_SHELL_CHARS = /[;|&><`$()\\]/;
+
+async function executeSafeWorkspaceCheck(input: { preset?: string; command?: string }) {
+  const started = Date.now();
+  let bin = '';
+  let args: string[] = [];
+  let display = '';
+
+  if (input.preset && VERIFY_PRESETS[input.preset]) {
+    const p = VERIFY_PRESETS[input.preset];
+    bin = p.bin;
+    args = p.args;
+    display = `${bin} ${args.join(' ')}`;
+  } else if (input.command && input.command.trim()) {
+    const raw = input.command.trim();
+    if (DISALLOWED_SHELL_CHARS.test(raw)) {
+      return {
+        ok: false,
+        command: raw,
+        exitCode: 2,
+        durationMs: 0,
+        stdout: '',
+        stderr: 'Blocked unsafe shell operators. Use plain binary + arguments (no ; | & > < $ `).',
+      };
+    }
+    const parts = raw.split(/\s+/).filter(Boolean);
+    bin = parts[0] || '';
+    args = parts.slice(1);
+    if (!SAFE_COMMAND_BINS.has(bin)) {
+      return {
+        ok: false,
+        command: raw,
+        exitCode: 2,
+        durationMs: 0,
+        stdout: '',
+        stderr: `Binary "${bin}" is not in the safe dev runner allowlist (${Array.from(SAFE_COMMAND_BINS).join(', ')}).`,
+      };
+    }
+    display = raw;
+  } else {
+    return {
+      ok: false,
+      command: '',
+      exitCode: 2,
+      durationMs: 0,
+      stdout: '',
+      stderr: 'Provide a valid preset or command.',
+    };
+  }
+
+  try {
+    const { stdout, stderr } = await execFileAsync(bin, args, {
+      cwd: WORKSPACE_ROOT,
+      timeout: 35000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return {
+      ok: true,
+      command: display,
+      exitCode: 0,
+      durationMs: Date.now() - started,
+      stdout: stdout.slice(0, 20000),
+      stderr: stderr.slice(0, 8000),
+    };
+  } catch (err) {
+    const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    return {
+      ok: false,
+      command: display,
+      exitCode: typeof e.code === 'number' ? e.code : 1,
+      durationMs: Date.now() - started,
+      stdout: (e.stdout || '').slice(0, 20000),
+      stderr: (e.stderr || e.message || 'Command failed').slice(0, 8000),
+    };
+  }
+}
+
 async function detectKiloCli(): Promise<{
   installed: boolean;
   version: string | null;
   authStatus: string;
+  acpSupported: boolean;
   models: string[];
+  freeModels: string[];
+  ollamaModels: string[];
+  otherModels: string[];
 }> {
   const probe = async (args: string[], timeout = 4000) => {
     try {
@@ -346,14 +783,27 @@ async function detectKiloCli(): Promise<{
 
   const ver = await probe(['--version'], 3500);
   if (!ver.ok && ver.notFound) {
-    return { installed: false, version: null, authStatus: 'not installed', models: [] };
+    return {
+      installed: false,
+      version: null,
+      authStatus: 'not installed',
+      acpSupported: false,
+      models: [],
+      freeModels: [],
+      ollamaModels: [],
+      otherModels: [],
+    };
   }
   const versionLine = ver.out.split(/\r?\n/).find((l) => l.trim())?.trim() ?? (ver.ok ? 'detected' : null);
 
-  const auth = await probe(['auth', 'status'], 3500);
+  const [auth, acpHelp, modelsRes] = await Promise.all([
+    probe(['auth', 'status'], 3500),
+    probe(['acp', '--help'], 3500),
+    probe(['models'], 6000),
+  ]);
   const authStatus = auth.ok && auth.out ? auth.out.split(/\r?\n/)[0].slice(0, 100) : 'unknown';
+  const acpSupported = acpHelp.ok && acpHelp.out.includes('Agent Client Protocol');
 
-  const modelsRes = await probe(['models'], 6000);
   const models: string[] = [];
   if (modelsRes.ok && modelsRes.out) {
     for (const line of modelsRes.out.split(/\r?\n/)) {
@@ -363,11 +813,19 @@ async function detectKiloCli(): Promise<{
       }
     }
   }
+  const uniqueModels = Array.from(new Set(models)).slice(0, 120);
+  const freeModels = uniqueModels.filter((m) => m.toLowerCase().includes('free'));
+  const ollamaModels = uniqueModels.filter((m) => m.startsWith('ollama/'));
+  const otherModels = uniqueModels.filter((m) => !freeModels.includes(m) && !ollamaModels.includes(m));
   return {
     installed: Boolean(versionLine),
     version: versionLine,
     authStatus,
-    models: Array.from(new Set(models)).slice(0, 120),
+    acpSupported,
+    models: uniqueModels,
+    freeModels,
+    ollamaModels,
+    otherModels,
   };
 }
 
@@ -492,6 +950,24 @@ const AGENT_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'run_check',
+      description: 'Run a safe workspace verification check (tsc, lint, build, py_tests, git_status, git_diff).',
+      parameters: {
+        type: 'object',
+        properties: {
+          preset: {
+            type: 'string',
+            enum: ['tsc', 'lint', 'build', 'py_tests', 'git_status', 'git_diff'],
+            description: 'Verification preset to execute',
+          },
+        },
+        required: ['preset'],
+      },
+    },
+  },
 ];
 
 async function executeReadOnlyTool(
@@ -551,6 +1027,16 @@ async function executeReadOnlyTool(
     const argsList = rel ? ['diff', '--', rel] : ['diff'];
     const res = await runGit(argsList);
     return { ok: res.ok, output: (res.stdout || '(no unstaged changes)').slice(0, 16000) };
+  }
+
+  if (name === 'run_check') {
+    const preset = typeof args.preset === 'string' ? args.preset.trim() : '';
+    const res = await executeSafeWorkspaceCheck({ preset });
+    const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim() || '(no output)';
+    return {
+      ok: res.ok,
+      output: `$ ${res.command} (exit ${res.exitCode}, ${res.durationMs}ms)\n${combined.slice(0, 14000)}`,
+    };
   }
 
   return { ok: false, output: `Unknown tool: ${name}` };
@@ -769,6 +1255,145 @@ async function startServer() {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const hits = await searchWorkspace(q, 100);
     res.json({ query: q, hits });
+  });
+
+  app.get('/api/workspace/context', async (_req: Request, res: Response) => {
+    const [rules, globalPath, projectPath] = await Promise.all([
+      discoverKiloRules(),
+      resolveKiloPath('global'),
+      resolveKiloPath('project'),
+    ]);
+    const [globalData, projectData] = await Promise.all([
+      readJsonSafe(globalPath),
+      readJsonSafe(projectPath),
+    ]);
+    let mcpCount = 0;
+    for (const d of [projectData, globalData]) {
+      if (d?.mcp && typeof d.mcp === 'object') {
+        mcpCount += Object.keys(d.mcp as Record<string, unknown>).length;
+      }
+    }
+    const summary = await summarizeWorkspaceContext(rules.length, mcpCount);
+    res.json(summary);
+  });
+
+  app.post('/api/workspace/command', async (req: Request, res: Response) => {
+    const preset = typeof req.body?.preset === 'string' ? req.body.preset.trim() : undefined;
+    const command = typeof req.body?.command === 'string' ? req.body.command.trim() : undefined;
+    const result = await executeSafeWorkspaceCheck({ preset, command });
+    res.status(result.exitCode === 2 ? 400 : 200).json(result);
+  });
+
+  app.get('/api/system/hardware', async (_req: Request, res: Response) => {
+    const hardware = await detectHardwareSnapshot();
+    res.json(hardware);
+  });
+
+  app.get('/api/ollama/catalog', async (req: Request, res: Response) => {
+    const baseUrl = normalizeOllamaBase(req.query.baseUrl);
+    const [hw, tagsData] = await Promise.all([
+      detectHardwareSnapshot(),
+      fetchJsonWithTimeout(`${baseUrl}/api/tags`, 2000),
+    ]);
+    const installedNames = new Set<string>(
+      Array.isArray(tagsData?.models)
+        ? tagsData.models
+            .map((m: Record<string, unknown>) => String(m?.name || m?.model || ''))
+            .filter(Boolean)
+        : []
+    );
+    const catalog = buildCatalogWithFit(hw, installedNames);
+    res.json({ hardware: hw, catalog });
+  });
+
+  app.post('/api/ollama/validate-tools', async (req: Request, res: Response) => {
+    const baseUrl = normalizeOllamaBase(req.body?.baseUrl);
+    const model = typeof req.body?.model === 'string' ? req.body.model.trim() : '';
+    if (!model) return res.status(400).json({ error: 'model is required' });
+
+    const started = Date.now();
+    try {
+      const r = await fetch(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          messages: [
+            { role: 'system', content: 'You are a coding agent. Always call tools when instructed.' },
+            { role: 'user', content: 'Call the read_file tool for path "README.md". Do not reply in plain text.' },
+          ],
+          tools: [AGENT_TOOLS[1]],
+          options: { temperature: 0 },
+        }),
+        signal: AbortSignal.timeout(45000),
+      });
+      const latencyMs = Date.now() - started;
+      if (!r.ok) {
+        const text = await r.text().catch(() => '');
+        return res.json({
+          ok: false,
+          model,
+          sawToolCall: false,
+          toolName: '',
+          argumentsValid: false,
+          latencyMs,
+          error: text || `HTTP ${r.status}`,
+          checkedAt: new Date().toISOString(),
+        });
+      }
+      const data = (await r.json()) as Record<string, unknown>;
+      const msg = (data.message && typeof data.message === 'object' ? data.message : {}) as Record<string, unknown>;
+      const calls = Array.isArray(msg.tool_calls) ? (msg.tool_calls as Array<Record<string, unknown>>) : [];
+      if (calls.length === 0) {
+        return res.json({
+          ok: false,
+          model,
+          sawToolCall: false,
+          toolName: '',
+          argumentsValid: false,
+          latencyMs,
+          error: 'Model replied in plain text without emitting tool_calls.',
+          checkedAt: new Date().toISOString(),
+        });
+      }
+      const fn = (calls[0]?.function && typeof calls[0].function === 'object'
+        ? calls[0].function
+        : {}) as Record<string, unknown>;
+      const toolName = String(fn.name || '');
+      let args: Record<string, unknown> | null = null;
+      if (typeof fn.arguments === 'string') {
+        try {
+          args = JSON.parse(fn.arguments) as Record<string, unknown>;
+        } catch {
+          args = null;
+        }
+      } else if (fn.arguments && typeof fn.arguments === 'object') {
+        args = fn.arguments as Record<string, unknown>;
+      }
+      const argumentsValid = toolName === 'read_file' && typeof args?.path === 'string' && Boolean(args.path);
+      return res.json({
+        ok: argumentsValid,
+        model,
+        sawToolCall: true,
+        toolName,
+        argumentsValid,
+        latencyMs,
+        error: argumentsValid ? undefined : `Unexpected tool payload: ${toolName}`,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      return res.status(503).json({
+        ok: false,
+        model,
+        sawToolCall: false,
+        toolName: '',
+        argumentsValid: false,
+        latencyMs: Date.now() - started,
+        error: err instanceof Error ? err.message : String(err),
+        checkedAt: new Date().toISOString(),
+      });
+    }
   });
 
   // --- Git APIs ---
@@ -1193,12 +1818,18 @@ async function startServer() {
   // --- AI Chatting: Prompt Enhancer, Tool Approval Execution, Streaming Agent Loop & Kilo CLI ---
   app.post('/api/chat/enhance', async (req: Request, res: Response) => {
     const baseUrl = normalizeOllamaBase(req.body?.baseUrl);
-    const model = typeof req.body?.model === 'string' ? req.body.model.trim() : '';
+    const fastModel = typeof req.body?.fastModel === 'string' ? req.body.fastModel.trim() : '';
+    const model = fastModel || (typeof req.body?.model === 'string' ? req.body.model.trim() : '');
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    const workspaceSummary = typeof req.body?.workspaceSummary === 'string' ? req.body.workspaceSummary.trim() : '';
     if (!prompt) return res.status(400).json({ error: 'Prompt is empty' });
 
+    const started = Date.now();
     if (model) {
       try {
+        const userContent = workspaceSummary
+          ? `Workspace context:\n${workspaceSummary.slice(0, 1200)}\n\nDraft prompt:\n${prompt}`
+          : prompt;
         const upstream = await fetch(`${baseUrl}/api/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1209,9 +1840,9 @@ async function startServer() {
               {
                 role: 'system',
                 content:
-                  'Rewrite the developer prompt into a crisp, concrete engineering instruction with scope, edge cases, and expected verification. Return only the enhanced prompt.',
+                  'Rewrite the developer prompt into a crisp, concrete engineering instruction with exact file scope, edge cases, and expected verification checks. Return only the enhanced prompt.',
               },
-              { role: 'user', content: prompt },
+              { role: 'user', content: userContent },
             ],
             options: { temperature: 0.2 },
           }),
@@ -1221,15 +1852,22 @@ async function startServer() {
           const data = (await upstream.json()) as Record<string, unknown>;
           const msg = (data.message && typeof data.message === 'object' ? data.message : {}) as Record<string, unknown>;
           const enhanced = String(msg.content || '').trim();
-          if (enhanced) return res.json({ enhanced, source: 'ollama' });
+          if (enhanced) {
+            return res.json({
+              enhanced,
+              source: 'ollama',
+              modelUsed: model,
+              latencyMs: Date.now() - started,
+            });
+          }
         }
       } catch {
         // Fallback to structured template below
       }
     }
     const structured =
-      `${prompt}\n\nRequirements:\n- Inspect the relevant files before proposing changes.\n- Preserve existing public interfaces and handle error states cleanly.\n- Identify exact verification steps or tests to run after changes.`;
-    return res.json({ enhanced: structured, source: 'template' });
+      `${prompt}\n\nRequirements:\n- Inspect the relevant files before proposing changes.\n- Preserve existing public interfaces and handle error states cleanly.\n- Run targeted checks (e.g. tsc, lint, or unit tests) to verify after edits.`;
+    return res.json({ enhanced: structured, source: 'template', latencyMs: Date.now() - started });
   });
 
   app.post('/api/chat/apply-tool', async (req: Request, res: Response) => {
@@ -1265,6 +1903,8 @@ async function startServer() {
       numCtx = 32768,
       temperature = 0.2,
       keepAlive = '10m',
+      activeFilePath,
+      workspaceSummary,
     } = req.body ?? {};
 
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -1281,49 +1921,139 @@ async function startServer() {
       }
     };
 
+    const streamStartedAt = Date.now();
     const controller = new AbortController();
     req.on('close', () => controller.abort());
 
-    // Optional Kilo CLI execution path
+    // Real-time streaming Kilo CLI execution path via spawn
     if (backend === 'kilo') {
       const userLast = [...messages].reverse().find((m) => m.role === 'user');
       const promptText = String(userLast?.content || '');
-      try {
-        const kiloArgs = ['run', '--format', 'json'];
-        if (typeof model === 'string' && model.trim()) {
-          kiloArgs.push('--model', model.includes('/') ? model.trim() : `ollama/${model.trim()}`);
-        }
-        kiloArgs.push(promptText);
-        const { stdout, stderr } = await execFileAsync('kilo', kiloArgs, {
-          cwd: WORKSPACE_ROOT,
-          timeout: 120000,
-          signal: controller.signal,
-        });
-        for (const line of stdout.split(/\r?\n/)) {
-          if (!line.trim()) continue;
-          try {
-            const evt = JSON.parse(line) as Record<string, unknown>;
-            if (typeof evt.text === 'string') sendEvent('token', { delta: evt.text });
-            else if (typeof evt.content === 'string') sendEvent('token', { delta: evt.content });
-          } catch {
-            sendEvent('token', { delta: line + '\n' });
-          }
-        }
-        if (stderr.trim()) sendEvent('thought', { delta: stderr.trim() });
-        sendEvent('done', { stopReason: 'kilo_finished', backups: [] });
-        return res.end();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        sendEvent('error', {
-          error: `Kilo CLI unavailable or failed: ${msg}. Switch backend to Ollama Native or install 'kilo' CLI.`,
-        });
-        return res.end();
+      const kiloArgs = ['run', '--format', 'json'];
+      if (typeof model === 'string' && model.trim()) {
+        const trimmed = model.trim();
+        kiloArgs.push('--model', trimmed.includes('/') ? trimmed : `ollama/${trimmed}`);
       }
+      if (permissionMode === 'autonomous') {
+        kiloArgs.push('--auto');
+      }
+      kiloArgs.push(promptText);
+
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+
+        let child;
+        try {
+          child = spawn('kilo', kiloArgs, {
+            cwd: WORKSPACE_ROOT,
+            shell: false,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          sendEvent('error', {
+            error: `Kilo CLI unavailable or failed: ${msg}. Switch backend to Ollama Native or install 'kilo' CLI.`,
+          });
+          res.end();
+          finish();
+          return;
+        }
+
+        const onAbort = () => {
+          try {
+            child.kill('SIGTERM');
+          } catch {
+            // ignore
+          }
+        };
+        controller.signal.addEventListener('abort', onAbort, { once: true });
+
+        let outBuf = '';
+        child.stdout.setEncoding('utf-8');
+        child.stdout.on('data', (chunk: string) => {
+          outBuf += chunk;
+          const lines = outBuf.split(/\r?\n/);
+          outBuf = lines.pop() ?? '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const evt = JSON.parse(trimmed) as Record<string, unknown>;
+              if (typeof evt.thought === 'string' && evt.thought) {
+                sendEvent('thought', { delta: evt.thought });
+              }
+              if (typeof evt.text === 'string' && evt.text) {
+                sendEvent('token', { delta: evt.text });
+              } else if (typeof evt.content === 'string' && evt.content) {
+                sendEvent('token', { delta: evt.content });
+              } else if (typeof evt.delta === 'string' && evt.delta) {
+                sendEvent('token', { delta: evt.delta });
+              }
+            } catch {
+              sendEvent('token', { delta: line + '\n' });
+            }
+          }
+        });
+
+        let stderrBuf = '';
+        child.stderr.setEncoding('utf-8');
+        child.stderr.on('data', (chunk: string) => {
+          stderrBuf += chunk;
+        });
+
+        child.on('error', (err) => {
+          sendEvent('error', {
+            error: `Kilo CLI unavailable: ${err.message}. Switch to Ollama Native or install 'kilo' CLI.`,
+          });
+          res.end();
+          finish();
+        });
+
+        child.on('close', (code) => {
+          if (outBuf.trim()) {
+            try {
+              const evt = JSON.parse(outBuf.trim()) as Record<string, unknown>;
+              if (typeof evt.text === 'string') sendEvent('token', { delta: evt.text });
+              else if (typeof evt.content === 'string') sendEvent('token', { delta: evt.content });
+            } catch {
+              sendEvent('token', { delta: outBuf });
+            }
+          }
+          if (stderrBuf.trim()) {
+            sendEvent('thought', { delta: stderrBuf.trim().slice(0, 4000) });
+          }
+          if (code !== 0 && code !== null && !controller.signal.aborted) {
+            sendEvent('error', {
+              error: `Kilo CLI exited with code ${code}${stderrBuf.trim() ? `: ${stderrBuf.trim().slice(0, 300)}` : ''}`,
+            });
+          } else {
+            sendEvent('done', {
+              stopReason: controller.signal.aborted ? 'cancelled' : 'kilo_finished',
+              model: typeof model === 'string' ? model : 'kilo/kilo-auto/free',
+              usage: { latencyMs: Date.now() - streamStartedAt },
+              backups: [],
+            });
+          }
+          res.end();
+          finish();
+        });
+      });
+      return;
     }
 
     const baseUrl = normalizeOllamaBase(rawBaseUrl);
     const selectedModel = typeof model === 'string' && model.trim() ? model.trim() : 'qwen2.5-coder:7b';
-    const readOnlyMode = mode === 'plan' || mode === 'ask' || role === 'architect' || role === 'code_review' || role === 'documentation';
+    const readOnlyMode =
+      mode === 'plan' ||
+      mode === 'ask' ||
+      role === 'architect' ||
+      role === 'code_review' ||
+      role === 'documentation';
     const availableTools = enableTools
       ? readOnlyMode
         ? AGENT_TOOLS.filter((t) => !['write_file', 'edit_file'].includes(t.function.name))
@@ -1338,8 +2068,19 @@ async function startServer() {
           .join('\n')}`
       : '';
 
+    const envHintParts: string[] = [];
+    if (typeof activeFilePath === 'string' && activeFilePath.trim()) {
+      envHintParts.push(`Active editor file: ${activeFilePath.trim()}`);
+    }
+    if (typeof workspaceSummary === 'string' && workspaceSummary.trim()) {
+      envHintParts.push(`Top workspace paths:\n${workspaceSummary.trim().slice(0, 1200)}`);
+    }
+    const envHint = envHintParts.length ? `\n\n${envHintParts.join('\n')}` : '';
+
     const systemPrompt =
-      (ROLE_SYSTEM_PROMPTS[role] || ROLE_SYSTEM_PROMPTS[mode] || ROLE_SYSTEM_PROMPTS.code) + rulesSummary;
+      (ROLE_SYSTEM_PROMPTS[role] || ROLE_SYSTEM_PROMPTS[mode] || ROLE_SYSTEM_PROMPTS.code) +
+      rulesSummary +
+      envHint;
 
     const conv: Array<Record<string, unknown>> = [
       { role: 'system', content: systemPrompt },
@@ -1352,9 +2093,26 @@ async function startServer() {
     const backups: BackupSnapshot[] = [];
     let totalPromptTokens = 0;
     let totalEvalTokens = 0;
+    let totalEvalNs = 0;
+
+    const finishUsage = () => {
+      const latencyMs = Date.now() - streamStartedAt;
+      const tokensPerSec =
+        totalEvalTokens > 0 && totalEvalNs > 0
+          ? Number(((totalEvalTokens / totalEvalNs) * 1e9).toFixed(1))
+          : totalEvalTokens > 0 && latencyMs > 0
+          ? Number(((totalEvalTokens / latencyMs) * 1000).toFixed(1))
+          : undefined;
+      return {
+        promptTokens: totalPromptTokens,
+        evalTokens: totalEvalTokens,
+        latencyMs,
+        tokensPerSec,
+      };
+    };
 
     try {
-      for (let step = 0; step < 6; step++) {
+      for (let step = 0; step < 8; step++) {
         const payload: Record<string, unknown> = {
           model: selectedModel,
           messages: conv,
@@ -1425,6 +2183,7 @@ async function startServer() {
             if (evt.done) {
               totalPromptTokens += Number(evt.prompt_eval_count) || 0;
               totalEvalTokens += Number(evt.eval_count) || 0;
+              totalEvalNs += Number(evt.eval_duration) || 0;
             }
           }
         }
@@ -1441,7 +2200,7 @@ async function startServer() {
           sendEvent('done', {
             stopReason: 'end_turn',
             model: selectedModel,
-            usage: { promptTokens: totalPromptTokens, evalTokens: totalEvalTokens },
+            usage: finishUsage(),
             backups,
           });
           return res.end();
@@ -1453,9 +2212,7 @@ async function startServer() {
           tool_calls: collectedToolCalls,
         });
 
-        let awaitingApproval = false;
-        for (let idx = 0; idx < collectedToolCalls.length; idx++) {
-          const tc = collectedToolCalls[idx];
+        const parsedCalls = collectedToolCalls.map((tc, idx) => {
           const fn = (tc.function && typeof tc.function === 'object' ? tc.function : {}) as Record<string, unknown>;
           const toolName = String(fn.name || '');
           let args: Record<string, unknown> = {};
@@ -1468,21 +2225,67 @@ async function startServer() {
           } else if (fn.arguments && typeof fn.arguments === 'object') {
             args = fn.arguments as Record<string, unknown>;
           }
-
           const callId = String(tc.id || `tc_${step}_${idx}`);
+          return { callId, toolName, args };
+        });
+
+        const READ_ONLY_PARALLEL_SET = new Set(['list_files', 'read_file', 'search_code', 'git_status', 'git_diff']);
+        const allParallelReads =
+          parsedCalls.length > 1 && parsedCalls.every((c) => READ_ONLY_PARALLEL_SET.has(c.toolName));
+
+        if (allParallelReads) {
+          for (const c of parsedCalls) {
+            sendEvent('tool_call', { id: c.callId, name: c.toolName, arguments: c.args });
+          }
+          const readResults = await Promise.all(
+            parsedCalls.map(async (c) => {
+              const t0 = Date.now();
+              const out = await executeReadOnlyTool(c.toolName, c.args);
+              return { ...c, ...out, durationMs: Date.now() - t0 };
+            })
+          );
+          for (const r of readResults) {
+            sendEvent('tool_result', {
+              id: r.callId,
+              name: r.toolName,
+              ok: r.ok,
+              output: r.output,
+              durationMs: r.durationMs,
+            });
+            conv.push({ role: 'tool', name: r.toolName, content: r.output });
+          }
+          continue;
+        }
+
+        let awaitingApproval = false;
+        for (const c of parsedCalls) {
+          const { callId, toolName, args } = c;
           sendEvent('tool_call', { id: callId, name: toolName, arguments: args });
+          const t0 = Date.now();
 
           if (toolName === 'write_file' || toolName === 'edit_file') {
             if (readOnlyMode) {
               const deniedMsg = `Blocked ${toolName} in read-only ${mode}/${role} mode.`;
-              sendEvent('tool_result', { id: callId, name: toolName, ok: false, output: deniedMsg });
+              sendEvent('tool_result', {
+                id: callId,
+                name: toolName,
+                ok: false,
+                output: deniedMsg,
+                durationMs: Date.now() - t0,
+              });
               conv.push({ role: 'tool', name: toolName, content: deniedMsg });
               continue;
             }
             const prep = await prepareMutatingTool(toolName, args);
             if (!prep.ok) {
               const errMsg = prep.error || 'Could not prepare edit';
-              sendEvent('tool_result', { id: callId, name: toolName, ok: false, output: errMsg });
+              sendEvent('tool_result', {
+                id: callId,
+                name: toolName,
+                ok: false,
+                output: errMsg,
+                durationMs: Date.now() - t0,
+              });
               conv.push({ role: 'tool', name: toolName, content: errMsg });
               continue;
             }
@@ -1511,6 +2314,7 @@ async function startServer() {
               ok: true,
               output: appliedMsg,
               modifiedPath: prep.relPath,
+              durationMs: Date.now() - t0,
             });
             conv.push({ role: 'tool', name: toolName, content: appliedMsg });
           } else {
@@ -1520,6 +2324,7 @@ async function startServer() {
               name: toolName,
               ok: toolRes.ok,
               output: toolRes.output,
+              durationMs: Date.now() - t0,
             });
             conv.push({ role: 'tool', name: toolName, content: toolRes.output });
           }
@@ -1529,7 +2334,7 @@ async function startServer() {
           sendEvent('done', {
             stopReason: 'approval_pending',
             model: selectedModel,
-            usage: { promptTokens: totalPromptTokens, evalTokens: totalEvalTokens },
+            usage: finishUsage(),
             backups,
           });
           return res.end();
@@ -1539,13 +2344,13 @@ async function startServer() {
       sendEvent('done', {
         stopReason: 'max_steps',
         model: selectedModel,
-        usage: { promptTokens: totalPromptTokens, evalTokens: totalEvalTokens },
+        usage: finishUsage(),
         backups,
       });
       return res.end();
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
-        sendEvent('done', { stopReason: 'cancelled', backups });
+        sendEvent('done', { stopReason: 'cancelled', usage: finishUsage(), backups });
         return res.end();
       }
       const detail = err instanceof Error ? err.message : String(err);
