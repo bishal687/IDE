@@ -42,7 +42,7 @@ class AppState:
         self.agent_tools = AgentTools(self.workspace, self.process_supervisor)
         self.project_memory = ProjectMemoryService(self.storage)
         self.agent_runtime = AgentRuntime(
-            self.usage_tracker,
+            self.model_manager,
             self.agent_tools,
             storage=self.storage,
             usage=self.usage_tracker,

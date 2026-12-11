@@ -6,7 +6,7 @@ capability from model names.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +58,7 @@ class ModelCapabilityStore:
         raw = data["models"].get(key)
         if not isinstance(raw, dict):
             # fallback: any provider entry for same model
-            for k, v in data["models"].items():
+            for _key, v in data["models"].items():
                 if isinstance(v, dict) and v.get("model") == model:
                     raw = v
                     break

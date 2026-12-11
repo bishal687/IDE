@@ -550,16 +550,6 @@ class ChatPanel(QWidget):
 
         # Wire agent combo data attributes expected by the rest of the class
         # We keep these hidden combo widgets for API compat but drive them from the menu
-        self.agent_combo = QComboBox()
-        self.agent_combo.addItem("Kilo CLI", "kilo")
-        self.agent_combo.addItem("KALI Runtime", "runtime")
-        self.agent_combo.setVisible(False)
-        self.agent_combo.currentIndexChanged.connect(self._on_agent_changed)
-        default_agent = "runtime" if self._configured_local_runtime() else "kilo"
-        default_index = self.agent_combo.findData(default_agent)
-        if default_index >= 0:
-            self.agent_combo.setCurrentIndex(default_index)
-
         self.kilo_session_combo = QComboBox()
         self.kilo_session_combo.setVisible(False)
         self.kilo_session_combo.addItem("New Kilo session", "")
@@ -570,6 +560,16 @@ class ChatPanel(QWidget):
         # Sync checkbox ↔ menu action
         self._action_auto_approve.toggled.connect(self.kilo_auto_approve.setChecked)
         self.kilo_auto_approve.toggled.connect(self._action_auto_approve.setChecked)
+
+        self.agent_combo = QComboBox()
+        self.agent_combo.addItem("Kilo CLI", "kilo")
+        self.agent_combo.addItem("KALI Runtime", "runtime")
+        self.agent_combo.setVisible(False)
+        default_agent = "runtime" if self._configured_local_runtime() else "kilo"
+        default_index = self.agent_combo.findData(default_agent)
+        if default_index >= 0:
+            self.agent_combo.setCurrentIndex(default_index)
+        self.agent_combo.currentIndexChanged.connect(self._on_agent_changed)
 
         self._on_agent_changed(self.agent_combo.currentIndex())
 
@@ -819,7 +819,6 @@ class ChatPanel(QWidget):
         self.kilo_auto_approve.setVisible(kilo)
         self.mode_combo.setEnabled(not kilo)
         self.mode_combo.setVisible(not kilo)
-        self.mode_label.setVisible(not kilo)
         if kilo:
             self._refresh_kilo_session_choices()
             self._start_kilo_discovery()
@@ -1663,9 +1662,11 @@ class ChatPanel(QWidget):
                 from aura.ai.model_capabilities import ModelCapabilityStore
                 cap = ModelCapabilityStore().get(model, "ollama")
                 if cap.tool_call_ok is False:
-                    self._append_html(f"<i style='color:{self._tokens['warning']}'>{_esc(f'Warning: {model} failed local tool-call validation; agent actions may be unreliable.')}</i><br>")
+                    warning = f"Warning: {model} failed local tool-call validation; agent actions may be unreliable."
+                    self._append_html(f"<i style='color:{self._tokens['warning']}'>{_esc(warning)}</i><br>")
                 elif cap.tool_call_ok is None:
-                    self._append_html(f"<i style='color:{self._tokens['warning']}'>{_esc(f'Warning: {model} has no local tool-call validation result yet.')}</i><br>")
+                    warning = f"Warning: {model} has no local tool-call validation result yet."
+                    self._append_html(f"<i style='color:{self._tokens['warning']}'>{_esc(warning)}</i><br>")
         except Exception:
             pass
         self.input.clear()

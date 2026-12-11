@@ -98,7 +98,7 @@ def _fill_gpu(snap: HardwareSnapshot) -> None:
                 [nvidia, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=5, check=False,
             )
-            lines = [l.strip() for l in (proc.stdout or "").splitlines() if l.strip()]
+            lines = [raw_line.strip() for raw_line in (proc.stdout or "").splitlines() if raw_line.strip()]
             for line in lines:
                 parts = [p.strip() for p in line.split(",")]
                 name = parts[0] if parts else "NVIDIA GPU"
@@ -115,7 +115,13 @@ def _fill_gpu(snap: HardwareSnapshot) -> None:
     if os.name == "nt" and not snap.gpus:
         try:
             proc = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json -Depth 4"],
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "Get-CimInstance Win32_VideoController "
+                    "| Select-Object Name,AdapterRAM | ConvertTo-Json -Depth 4",
+                ],
                 capture_output=True, text=True, timeout=8, check=False,
             )
             raw = (proc.stdout or "").strip()

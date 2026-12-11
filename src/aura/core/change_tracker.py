@@ -11,7 +11,6 @@ from pathlib import Path
 from aura.storage.checkpoints import CheckpointManager
 from aura.storage.db import AgentChangeRecord, Storage
 
-
 IGNORED_DIRS = {
     ".git", "__pycache__", "node_modules", ".venv", "venv", "dist", "build",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".idea", ".vscode",
@@ -64,7 +63,7 @@ class AgentChangeTracker:
         self._checkpoints[tid] = checkpoint_id
 
         if self.storage is not None:
-            for rel, snap in self._baselines[tid].items():
+            for _rel, snap in self._baselines[tid].items():
                 if not snap.existed:
                     continue
             # Store no per-file row yet; reconciliation below creates real records.

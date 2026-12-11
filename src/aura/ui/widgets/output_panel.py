@@ -26,12 +26,6 @@ class OutputPanel(QWidget):
         self.output.setReadOnly(True)
         self.output.setFont(QFont("JetBrains Mono", 9))
         self.output.setObjectName("outputLog")
-        self.output.setStyleSheet(
-            "QPlainTextEdit#outputLog { background:#060609; color:#A8B4C8; "
-            "border:none; padding:8px 12px; "
-            "font-family:'JetBrains Mono','Cascadia Code','Consolas',monospace; "
-            "font-size:9pt; }"
-        )
         self.tabs.addTab(self.output, "Output")
 
         self.problems = QTableWidget(0, 4)
@@ -60,11 +54,6 @@ class OutputPanel(QWidget):
         editor.setReadOnly(True)
         editor.setFont(QFont("JetBrains Mono", 9))
         editor.setObjectName("outputLog")
-        editor.setStyleSheet(
-            "QPlainTextEdit#outputLog { background:#060609; color:#A8B4C8; "
-            "border:none; padding:8px 12px; "
-            "font-family:'JetBrains Mono','Cascadia Code','Consolas',monospace; font-size:9pt; }"
-        )
         self.tabs.addTab(editor, name)
         return self.tabs.count() - 1
 

@@ -1,6 +1,6 @@
 """Tests for context budgeting."""
 from aura.ai.base import ChatMessage
-from aura.ai.context_budget import apply_context_budget, BudgetState, ContextBudgeter
+from aura.ai.context_budget import BudgetState, ContextBudgeter, apply_context_budget
 
 
 def test_estimate_tokens():

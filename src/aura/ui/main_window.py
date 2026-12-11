@@ -246,6 +246,9 @@ class MainWindow(QMainWindow):
         rail.setFloatable(False)
         rail.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         rail.setFixedWidth(PANEL["rail"])
+        rail_layout = rail.layout()
+        if rail_layout is not None:
+            rail_layout.setContentsMargins(4, 8, 4, 8)
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, rail)
         self.nav_rail = rail
         self._rail_buttons: dict[str, QToolButton] = {}
@@ -255,6 +258,8 @@ class MainWindow(QMainWindow):
             btn.setObjectName("railButton")
             btn.setText(f"{glyph}\n{label}")
             btn.setToolTip(tip)
+            btn.setAccessibleName(tip)
+            btn.setAccessibleDescription(label)
             size = PANEL["rail_button"]
             btn.setFixedSize(size, size + 2)
             btn.setCheckable(True)
@@ -273,6 +278,9 @@ class MainWindow(QMainWindow):
         add_button("Auto", "⚡", "Automations and workflows", "automation")
         rail.addSeparator()
         add_button("Models", "◉", "Local Ollama models and runtime", "models")
+        rail.addSeparator()
+        add_button("History", "◷", "Session history", "history")
+        add_button("Settings", "⚙", "Settings", "settings")
 
     # -- workspace switching -------------------------------------------
     def _select_workspace(self, key: str) -> None:
@@ -622,20 +630,19 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         elif cap.tool_call_ok is None:
-            answer = QMessageBox.information(
-                self,
-                "Model not tool-validated",
-                f"'{model_name}' has not passed a local tool-calling validation test.\n\n"
-                "Chat may work, but coding-agent tool use may fail. "
-                "You can run 'Validate tool calls' in Local Models.\n\n"
-                "Select it anyway?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
+            # Unvalidated is not a failure: keep the flow unblocked and surface
+            # the caveat in the status bar instead of a blocking modal.
+            self.statusBar().showMessage(
+                f"'{model_name}' has not passed tool-calling validation yet. "
+                "Run 'Validate tool calls' in Local Models.",
+                6000,
             )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        previous_provider = cfg.ai.provider
         cfg.ai.provider = "ollama"
-        cfg.ai.base_url = cfg.ai.base_url or "http://127.0.0.1:11434"
+        if previous_provider not in ("ollama", "ollama_v1", "llamacpp"):
+            cfg.ai.base_url = "http://127.0.0.1:11434"
+        else:
+            cfg.ai.base_url = cfg.ai.base_url or "http://127.0.0.1:11434"
         cfg.ai.model_name = model_name
         cfg.ai.model_path = model_name
         self.state.config_service.save()
@@ -645,8 +652,8 @@ class MainWindow(QMainWindow):
         self.chat_panel.session = self.state.agent_runtime.create_session()
         try:
             self.chat_panel.refresh_runtime_state()
-        except Exception:
-            pass
+        except Exception as exc:
+            self.output_panel.log(f"Could not refresh the agent runtime: {exc}", "Error")
         self.settings_workspace.load_config(self.state.config_service.config)
         self.model_label.setText(self._model_status_text())
         self.header.set_model(self._model_status_text())
@@ -1293,8 +1300,8 @@ class MainWindow(QMainWindow):
         self.refresh_usage_indicator()
         try:
             self.chat_panel.refresh_runtime_state()
-        except Exception:
-            pass
+        except Exception as exc:
+            self.output_panel.log(f"Could not refresh the agent runtime: {exc}", "Error")
         self.model_label.setText(self._model_status_text())
         self.header.set_model(self._model_status_text())
         self.settings_workspace.load_config(current)

@@ -57,7 +57,7 @@ class OllamaOpenAICompatProvider:
                 # OpenAI expects arguments as a JSON string.
                 fixed_calls = []
                 for tc in m.tool_calls:
-                    fn = dict((tc.get("function") or {}))
+                    fn = dict(tc.get("function") or {})
                     args = fn.get("arguments")
                     if isinstance(args, dict):
                         fn["arguments"] = json.dumps(args, ensure_ascii=False)

@@ -10,7 +10,13 @@ class FakeManager:
         return type("C", (), {"provider": "ollama", "model": "qwen2.5-coder:7b"})()
 
     async def chat(self, messages, model=None, tools=None, stream=True, role=""):
-        yield type("Chunk", (), {"delta": "", "tool_calls": [{"function": {"name": "read_file", "arguments": "{\"path\":\"README.md\"}"}}], "error": "", "done": True})()
+        chunk = {
+            "delta": "",
+            "tool_calls": [{"function": {"name": "read_file", "arguments": '{"path":"README.md"}'}}],
+            "error": "",
+            "done": True,
+        }
+        yield type("Chunk", (), chunk)()
 
 
 class NoToolManager(FakeManager):

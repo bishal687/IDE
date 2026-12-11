@@ -1,10 +1,10 @@
 """Asynchronous local command console."""
 from __future__ import annotations
 
-from collections.abc import Callable
 import os
+from collections.abc import Callable
 
-from aura.core.process_supervisor import ProcessSupervisor, ProcessSession
+from aura.core.process_supervisor import ProcessSession, ProcessSupervisor
 from aura.ui.qt import (
     QColor,
     QFont,
@@ -50,21 +50,13 @@ class _TerminalSessionWidget(QWidget):
         self.input.setFont(font)
 
     def apply_theme(self, tokens: dict) -> None:
-        """Recolour the output area for the active theme."""
+        """Refresh theme-dependent styling for the terminal surfaces."""
         self._tokens = tokens
-        self.output.setStyleSheet(
-            f"QPlainTextEdit {{ background:{tokens['terminal_bg']}; "
-            f"color:{tokens['terminal_fg']}; border:none; padding:10px 12px; "
-            f"font-family:'JetBrains Mono','Cascadia Code','Consolas',monospace; font-size:10pt; }}"
-        )
-        self.prompt_label.setStyleSheet(
-            f"color:{tokens['accent']}; font-family:'JetBrains Mono','Cascadia Code','Consolas',monospace; "
-            f"font-weight:600; font-size:10pt; padding: 0 4px;"
-        )
-        self.input.setStyleSheet(
-            f"QLineEdit {{ background:transparent; border:none; color:{tokens['terminal_fg']}; "
-            f"font-family:'JetBrains Mono','Cascadia Code','Consolas',monospace; font-size:10pt; }}"
-        )
+        self._style_polish(self.prompt_label)
+
+    def _style_polish(self, widget) -> None:
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -95,10 +87,7 @@ class _TerminalSessionWidget(QWidget):
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setFont(QFont("JetBrains Mono", 10))
-        self.output.setStyleSheet(
-            "QPlainTextEdit { background:#060609; color:#E5E5EA; border:none; "
-            "padding:10px 12px; font-family:'JetBrains Mono','Cascadia Code','Consolas',monospace; }"
-        )
+        self.output.setObjectName("terminalOutput")
         layout.addWidget(self.output, 1)
 
         # ── Input row ─────────────────────────────────────────────────
@@ -106,20 +95,13 @@ class _TerminalSessionWidget(QWidget):
         input_wrapper.setContentsMargins(10, 4, 10, 8)
         input_wrapper.setSpacing(6)
         self.prompt_label = QLabel("❯")
-        self.prompt_label.setStyleSheet(
-            "color:#6C74FF; font-family:'JetBrains Mono','Consolas',monospace; "
-            "font-weight:600; font-size:10pt; padding:0 4px;"
-        )
+        self.prompt_label.setObjectName("terminalPrompt")
         input_wrapper.addWidget(self.prompt_label)
         self.input = QLineEdit()
         self.input.setPlaceholderText("Enter command…")
         self.input.returnPressed.connect(self._run_command)
         self.input.setFont(QFont("JetBrains Mono", 10))
-        self.input.setStyleSheet(
-            "QLineEdit { background:transparent; border:none; "
-            "color:#E5E5EA; font-family:'JetBrains Mono','Cascadia Code','Consolas',monospace; "
-            "font-size:10pt; }"
-        )
+        self.input.setObjectName("terminalInput")
         input_wrapper.addWidget(self.input, 1)
         layout.addLayout(input_wrapper)
 

@@ -45,7 +45,10 @@ CATALOG: list[ModelProfile] = [
         output_limit=8192,
         tool_calling="candidate",
         intended_use="Primary coding agent candidate for large repos and tool use.",
-        notes="Kilo docs recommend this model. Large download; tool calling can still fail on some prompts. Verify on this machine before defaulting.",
+        notes=(
+            "Kilo docs recommend this model. Large download; tool calling can still fail on some prompts. "
+            "Verify on this machine before defaulting."
+        ),
         recommended_roles=("coding_agent", "code_review"),
         default=False,
     ),
@@ -138,7 +141,9 @@ def recommend_profiles(hardware: HardwareSnapshot) -> list[dict[str, Any]]:
             status = "too_heavy" if status == "compatible" else status
             reasons.append(f"Needs ~{profile.disk_gb:.0f} GB download + headroom; {disk_gb:.1f} GB free")
         if profile.vram_gb_min and vram_gb is not None and vram_gb < profile.vram_gb_min:
-            reasons.append(f"GPU VRAM {vram_gb:.1f} GB is below preferred {profile.vram_gb_min:.0f} GB; CPU/offload may be slow")
+            reasons.append(
+                f"GPU VRAM {vram_gb:.1f} GB is below preferred {profile.vram_gb_min:.0f} GB; CPU/offload may be slow"
+            )
         elif profile.vram_gb_min and vram_gb is None:
             reasons.append("GPU VRAM unknown; CPU/offload performance may be slow")
         out.append({

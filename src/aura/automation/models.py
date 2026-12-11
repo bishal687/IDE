@@ -4,11 +4,11 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class TriggerType(str, Enum):
+class TriggerType(StrEnum):
     MANUAL = "manual"
     PROJECT_OPENED = "project_opened"
     FILE_CHANGED = "file_changed"
@@ -16,7 +16,7 @@ class TriggerType(str, Enum):
     ONCE = "once"
 
 
-class ActionType(str, Enum):
+class ActionType(StrEnum):
     RUN_COMMAND = "run_command"
     RUN_TESTS = "run_tests"
     RUN_LINT = "run_lint"
@@ -28,7 +28,7 @@ class ActionType(str, Enum):
     GIT_STATUS = "git_status"
 
 
-class RunStatus(str, Enum):
+class RunStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -57,7 +57,7 @@ class TriggerConfig:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "TriggerConfig":
+    def from_dict(cls, data: dict[str, Any] | None) -> TriggerConfig:
         data = data or {}
         raw_type = str(data.get("type", TriggerType.MANUAL.value))
         try:
@@ -98,7 +98,7 @@ class ActionConfig:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "ActionConfig":
+    def from_dict(cls, data: dict[str, Any] | None) -> ActionConfig:
         data = data or {}
         raw_type = str(data.get("type", ActionType.RUN_COMMAND.value))
         try:
@@ -147,7 +147,7 @@ class Workflow:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Workflow":
+    def from_dict(cls, data: dict[str, Any]) -> Workflow:
         return cls(
             id=str(data.get("id") or uuid.uuid4().hex[:12]),
             name=str(data.get("name", "New workflow") or "New workflow"),

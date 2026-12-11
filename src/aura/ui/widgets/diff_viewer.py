@@ -255,10 +255,6 @@ class DiffViewer:
 
     def _apply_rejected_hunk(self, file_diff: FileDiff, hunk_index: int) -> str:
         """Apply rejection of a hunk by reverting those changes."""
-        # Start with new content
-        result_lines = file_diff.new_content.splitlines()
-        hunk = file_diff.hunks[hunk_index]
-
         # This is a simplified approach - revert the changed lines
         # In a full implementation, we'd need to track line numbers more carefully
         # For now, return the old content as a safe fallback

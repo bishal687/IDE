@@ -37,7 +37,7 @@ class ActivityPanel(QWidget):
         layout.setSpacing(0)
 
         # ── Top bar ───────────────────────────────────────────────────
-        from aura.ui.qt import QHBoxLayout, QPushButton
+        from aura.ui.qt import QHBoxLayout
         top = QHBoxLayout()
         top.setContentsMargins(12, 8, 12, 8)
         top.setSpacing(8)

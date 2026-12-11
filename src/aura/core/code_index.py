@@ -348,7 +348,7 @@ class CodeIndex:
         results = []
         query_lower = query.lower()
 
-        for rel_path, file_info in self._state.files.items():
+        for rel_path, _file_info in self._state.files.items():
             file_path = self.project_root / rel_path
             if not file_path.exists():
                 continue

@@ -17,8 +17,8 @@ except Exception:
 from aura.core.state import AppState
 from aura.integrations.kilo_cli import KiloCLI, KiloStatus
 from aura.storage.db import TaskRecord
-from aura.ui.qt import QMessageBox
 from aura.ui.main_window import MainWindow
+from aura.ui.qt import QMessageBox
 
 
 def _isolated_state(tmp_path: Path) -> AppState:

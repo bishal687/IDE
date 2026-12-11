@@ -198,7 +198,10 @@ class HeaderBar(QFrame):
                 short = raw.split(";", 1)[0].strip()
         elif "approval" in lower or "waiting" in lower:
             state = "warn"
-        elif any(k in lower for k in ("running", "thinking", "checking", "starting", "cancelling", "resuming", "tool:")):
+        elif any(
+            k in lower
+            for k in ("running", "thinking", "checking", "starting", "cancelling", "resuming", "tool:")
+        ):
             state = "busy"
         elif "completed" in lower or "kilo ready" in lower or "acp v1" in lower:
             state = "done"

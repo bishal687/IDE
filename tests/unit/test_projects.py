@@ -1,7 +1,6 @@
 """Tests for the multi-project registry."""
-from pathlib import Path
 
-from aura.core.projects import Project, ProjectRegistry
+from aura.core.projects import ProjectRegistry
 
 
 def test_register_project(tmp_path):

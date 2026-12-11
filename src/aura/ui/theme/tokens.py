@@ -13,44 +13,45 @@ from typing import Any
 THEMES = ("dark", "light", "cyber", "system")
 
 DARK: dict[str, Any] = {
-    # Cursor-inspired: near-black background, cool-grey surfaces, vivid blue accent
-    "bg": "#0A0A0F",
-    "sidebar": "#0D0D14",
-    "surface": "#111118",
-    "panel": "#13131C",
-    "surface_alt": "#18181F",
-    "surface_hover": "#1F1F28",
-    "border": "#1E1E2E",
-    "border_strong": "#2E2E45",
-    "text": "#EDEDF0",
-    "text_muted": "#8B8BA0",
-    "text_faint": "#52526A",
-    "accent": "#6C74FF",
-    "accent_soft": "#8B92FF",
-    "accent_border": "#3D4499",
-    "selection": "#1E2060",
-    "success": "#3DD68C",
-    "warning": "#F5A623",
-    "error": "#F26B6B",
-    "editor_bg": "#080810",
-    "editor_fg": "#EDEDF0",
-    "gutter_bg": "#0D0D14",
-    "gutter_fg": "#42425A",
-    "gutter_current": "#8B8BA0",
-    "current_line": "#13131C",
-    "terminal_bg": "#060609",
-    "terminal_fg": "#E5E5EA",
-    "card_bg": "#13131C",
-    "health_healthy": "#3DD68C",
-    "health_unhealthy": "#F26B6B",
-    "health_unknown": "#8B8BA0",
-    "chat_user_bg": "#15152A",
-    "chat_user_border": "#2A2A5A",
-    "chat_assistant_bg": "#111118",
-    "chat_assistant_border": "#1E1E2E",
-    "chat_tool_bg": "#0E0E18",
-    "chat_tool_border": "#1A1A2A",
-    "chat_composer_bg": "#0F0F18",
+    # KALI reference palette (docs/design/KALI_DESIGN_FOUNDATION.md)
+    "bg": "#090B10",
+    "sidebar": "#0C0F16",
+    "surface": "#10141D",
+    "panel": "#10141D",
+    "surface_alt": "#151B27",
+    "surface_hover": "#1B2332",
+    "border": "#252D3B",
+    "border_strong": "#37425A",
+    "text": "#F4F6FA",
+    "text_muted": "#A3ADBD",
+    "text_faint": "#687487",
+    "accent": "#3478F6",
+    "accent_soft": "#5798FF",
+    "accent_border": "#3D6BC4",
+    "selection": "#1C2A4D",
+    "success": "#27C978",
+    "warning": "#F4B544",
+    "error": "#F06464",
+    "editor_bg": "#0B0E14",
+    "editor_fg": "#F4F6FA",
+    "gutter_bg": "#0C0F16",
+    "gutter_fg": "#4C586B",
+    "gutter_current": "#A3ADBD",
+    "current_line": "#141A26",
+    "terminal_bg": "#07090E",
+    "terminal_fg": "#E7EAF0",
+    "card_bg": "#10141D",
+    "grid_color": "#1B2332",
+    "health_healthy": "#27C978",
+    "health_unhealthy": "#F06464",
+    "health_unknown": "#687487",
+    "chat_user_bg": "#141C2E",
+    "chat_user_border": "#27406E",
+    "chat_assistant_bg": "#10141D",
+    "chat_assistant_border": "#252D3B",
+    "chat_tool_bg": "#0D121B",
+    "chat_tool_border": "#1E2736",
+    "chat_composer_bg": "#0E131C",
     "syntax": {
         "Keyword": "#c586c0",
         "Keyword.Type": "#4ec9b0",
@@ -105,6 +106,7 @@ LIGHT: dict[str, Any] = {
     "terminal_bg": "#FBFCFE",
     "terminal_fg": "#10141B",
     "card_bg": "#FFFFFF",
+    "grid_color": "#E7ECF4",
     "health_healthy": "#128A4E",
     "health_unhealthy": "#C62828",
     "health_unknown": "#5A6472",
@@ -225,7 +227,7 @@ PANEL = {
     "explorer": 240,
     "toolbar": 48,
     "statusbar": 26,
-    "rail_button": 46,
+    "rail_button": 44,
 }
 LAYOUT = {"min_window_width": 1280, "min_window_height": 760}
 BREAKPOINTS = {"compact": 680, "tablet": 900, "laptop": 1280, "desktop": 1600}
@@ -327,9 +329,13 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QSpinBo
 /* Base reset */
 QWidget {{
     color: {t["text"]};
+}}
+
+/* Base typography is scoped to the window so user font choices for editors
+   and terminals are not overwritten by the global reset. */
+QMainWindow, QDialog {{
     font-family: {FONT_STACK};
     font-size: {TYPE_SCALE["body"]["size"]}pt;
-    outline: none;
 }}
 
 /* Root surfaces */
@@ -918,6 +924,82 @@ QToolButton#headerPill:hover {{
     background: {t["surface_hover"]};
     color: {t["text"]};
 }}
+QComboBox#headerPill {{
+    background: {t["surface_alt"]};
+    color: {t["text_muted"]};
+    border: 1px solid {t["border"]};
+    border-radius: {RADIUS["sm"]}px;
+    padding: 3px 8px;
+    min-height: 18px;
+    font-size: 8pt;
+    font-weight: 500;
+}}
+QComboBox#headerPill:hover {{
+    border-color: {t["border_strong"]};
+    background: {t["surface_hover"]};
+    color: {t["text"]};
+}}
+QComboBox#headerPill:focus {{
+    border-color: {t["accent"]};
+    color: {t["text"]};
+}}
+
+/* Output and problems surfaces follow the active theme */
+QPlainTextEdit#outputLog {{
+    background: {t["bg"]};
+    color: {t["text_muted"]};
+    border: none;
+    padding: 8px 12px;
+    font-family: {MONO_STACK};
+    font-size: 9pt;
+    selection-background-color: {t["selection"]};
+}}
+QPlainTextEdit#terminalOutput {{
+    background: {t["terminal_bg"]};
+    color: {t["terminal_fg"]};
+    border: none;
+    padding: 10px 12px;
+    font-family: {MONO_STACK};
+    font-size: 10pt;
+    selection-background-color: {t["selection"]};
+}}
+QLabel#terminalPrompt {{
+    color: {t["accent"]};
+    font-family: {MONO_STACK};
+    font-weight: 600;
+    font-size: 10pt;
+    padding: 0 4px;
+}}
+QLineEdit#terminalInput {{
+    background: transparent;
+    border: none;
+    color: {t["terminal_fg"]};
+    font-family: {MONO_STACK};
+    font-size: 10pt;
+}}
+QTableWidget {{
+    background: {t["bg"]};
+    color: {t["text_muted"]};
+    border: none;
+    gridline-color: {t["border"]};
+    font-size: 9pt;
+}}
+QTableWidget::item {{
+    padding: 4px 8px;
+}}
+QTableWidget::item:selected {{
+    background: {t["selection"]};
+    color: {t["text"]};
+}}
+QHeaderView::section {{
+    background: {t["surface_alt"]};
+    color: {t["text_faint"]};
+    border: none;
+    border-bottom: 1px solid {t["border"]};
+    padding: 5px 8px;
+    font-size: 8pt;
+    font-weight: 500;
+}}
 
 /* Search bar — Cursor's centred search box */
 QLineEdit#searchBar {{
@@ -998,8 +1080,7 @@ QToolButton#headerIcon:hover {{
 QToolBar#navRail {{
     background: {t["sidebar"]};
     border: none;
-    border-right: 1px solid {t["border"]};
-    padding: 8px 4px;
+    padding: 0px;
     spacing: 2px;
     min-width: {PANEL["rail"]}px;
     max-width: {PANEL["rail"]}px;
@@ -1030,6 +1111,10 @@ QToolButton#railButton:checked {{
     border-left: 2px solid {t["accent"]};
     border-radius: 0px;
     padding-left: 2px;
+}}
+QToolButton#railButton:focus {{
+    border: 1px solid {t["accent_border"]};
+    border-radius: {RADIUS["sm"]}px;
 }}
 
 /* ======================================================

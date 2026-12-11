@@ -14,11 +14,11 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from aura.core.config import data_dir
-from urllib.error import URLError
-from urllib.request import Request, urlopen
 
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 
@@ -261,7 +261,14 @@ class OllamaRuntimeManager:
         state = self._load_state()
         pid = state.get("pid")
         owned = bool(state.get("owned_by_kali"))
-        result = {"state": state, "pid": pid, "alive": False, "owned_by_kali": owned, "adopted": False, "cleared": False}
+        result = {
+            "state": state,
+            "pid": pid,
+            "alive": False,
+            "owned_by_kali": owned,
+            "adopted": False,
+            "cleared": False,
+        }
         if not pid:
             return result
         alive = _pid_alive(int(pid))
@@ -294,7 +301,15 @@ class OllamaRuntimeManager:
     def _run_command(self, args: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
         if self._command_runner is not None:
             return self._command_runner(args, timeout=timeout)
-        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
+        return subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
 
     def _get_json(self, path: str) -> dict[str, Any] | None:
         try:

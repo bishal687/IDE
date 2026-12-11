@@ -85,7 +85,12 @@ async def validate_tool_call(model_manager: Any, *, model: str | None = None) ->
             args = None
     result.saw_tool_call = True
     result.tool_name = name
-    result.arguments_valid = name == "read_file" and isinstance(args, dict) and isinstance(args.get("path"), str) and bool(args.get("path"))
+    result.arguments_valid = (
+        name == "read_file"
+        and isinstance(args, dict)
+        and isinstance(args.get("path"), str)
+        and bool(args.get("path"))
+    )
     result.ok = result.arguments_valid
     if not result.ok:
         result.error = f"Invalid tool call: name={name!r} args={args!r}"

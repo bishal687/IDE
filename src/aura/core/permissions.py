@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from aura.agent.policy import ApprovalDecision, classify_command, redact_args, redact_secrets
+from aura.agent.policy import classify_command, redact_args, redact_secrets
 
 MODES = ("supervised", "trusted", "advanced")
 MODE_LABELS = {"supervised": "Supervised", "trusted": "Trusted", "advanced": "Advanced"}

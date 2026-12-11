@@ -1,7 +1,6 @@
 """Tests for the incremental code index."""
-from pathlib import Path
 
-from aura.core.code_index import CodeIndex, IndexedFile, Symbol
+from aura.core.code_index import CodeIndex
 
 
 def test_index_python_file(tmp_path):

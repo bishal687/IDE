@@ -8,9 +8,9 @@ except Exception:
     except Exception:
         pytest.skip("No Qt binding available", allow_module_level=True)
 
+from aura.ai.model_manager import ModelManager
 from aura.core.config import AppConfig
 from aura.core.process_supervisor import ProcessSession, ProcessSupervisor
-from aura.ai.model_manager import ModelManager
 from aura.ui.dialogs.model_dialog import ModelDialog
 from aura.ui.qt import QApplication, QMessageBox, QPlainTextEdit
 from aura.ui.widgets.editor_tabs import EditorTabs

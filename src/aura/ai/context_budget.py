@@ -6,7 +6,6 @@ context window by trimming old messages when necessary.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from aura.ai.base import ChatMessage
 

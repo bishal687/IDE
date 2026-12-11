@@ -1,8 +1,6 @@
 """Tests for the checkpoint and rollback system."""
-import json
-from pathlib import Path
 
-from aura.storage.checkpoints import Checkpoint, CheckpointFile, CheckpointManager
+from aura.storage.checkpoints import CheckpointManager
 
 
 def test_checkpoint_create_and_get(tmp_path):
