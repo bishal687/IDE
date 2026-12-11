@@ -2,16 +2,16 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --kali-bg: #f6f7fa;
-  --kali-sidebar: #ffffff;
+  --kali-bg: #f4f6fb;
+  --kali-sidebar: #fcfdff;
   --kali-surface: #ffffff;
-  --kali-surface-alt: #f0f3f8;
-  --kali-surface-hover: #e7ecf4;
-  --kali-border: #dde2ea;
-  --kali-border-strong: #c6ceda;
+  --kali-surface-alt: #eef2f8;
+  --kali-surface-hover: #e5ebf4;
+  --kali-border: #dce2ec;
+  --kali-border-strong: #c4cddb;
   --kali-text: #10141b;
-  --kali-text-muted: #5a6472;
-  --kali-text-faint: #7d8694;
+  --kali-text-muted: #56606e;
+  --kali-text-faint: #7b8494;
   --kali-accent: #2563eb;
   --kali-accent-soft: #3478f6;
   --kali-selection: #d6e2fd;
@@ -22,16 +22,24 @@
   --kali-user-bg: #eaf1ff;
   --kali-user-border: #c9d8f5;
   --kali-scroll-thumb: #cfd6e3;
+
+  /* 3D architectural surface elevation & bevel tokens */
+  --kali-bevel-top: rgba(255, 255, 255, 0.85);
+  --kali-bevel-bottom: rgba(15, 23, 42, 0.06);
+  --kali-depth-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05);
+  --kali-depth-md: 0 2px 4px rgba(15, 23, 42, 0.06), 0 10px 24px rgba(15, 23, 42, 0.08);
+  --kali-well-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.07);
+  --kali-accent-glow: 0 2px 10px rgba(37, 99, 235, 0.25);
 }
 
 :root.dark {
-  --kali-bg: #090b10;
-  --kali-sidebar: #0c0f16;
-  --kali-surface: #10141d;
-  --kali-surface-alt: #151b27;
-  --kali-surface-hover: #1b2332;
-  --kali-border: #252d3b;
-  --kali-border-strong: #37425a;
+  --kali-bg: #080a0f;
+  --kali-sidebar: #0c1018;
+  --kali-surface: #111622;
+  --kali-surface-alt: #161d2c;
+  --kali-surface-hover: #1d2638;
+  --kali-border: #242d3e;
+  --kali-border-strong: #37445d;
   --kali-text: #f4f6fa;
   --kali-text-muted: #a3adbd;
   --kali-text-faint: #738094;
@@ -41,10 +49,18 @@
   --kali-success: #27c978;
   --kali-warning: #f4b544;
   --kali-error: #f06464;
-  --kali-editor-bg: #0b0e14;
-  --kali-user-bg: #141c2e;
-  --kali-user-border: #27406e;
+  --kali-editor-bg: #0a0d14;
+  --kali-user-bg: #141d31;
+  --kali-user-border: #2a4577;
   --kali-scroll-thumb: #2b3547;
+
+  /* Dark architectural bevels & dimensional occlusion */
+  --kali-bevel-top: rgba(255, 255, 255, 0.07);
+  --kali-bevel-bottom: rgba(0, 0, 0, 0.42);
+  --kali-depth-sm: 0 2px 6px rgba(0, 0, 0, 0.35), 0 8px 18px rgba(0, 0, 0, 0.25);
+  --kali-depth-md: 0 4px 12px rgba(0, 0, 0, 0.45), 0 18px 36px rgba(0, 0, 0, 0.35);
+  --kali-well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  --kali-accent-glow: 0 4px 16px rgba(52, 120, 246, 0.3);
 }
 
 * {
@@ -71,6 +87,41 @@ pre,
 .font-mono {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
+}
+
+/* Tactile 3D dimensional surfaces */
+.kali-panel-3d {
+  box-shadow: inset 0 1px 0 var(--kali-bevel-top), var(--kali-depth-sm);
+}
+
+.kali-card-3d {
+  background: linear-gradient(180deg, var(--kali-surface) 0%, var(--kali-surface-alt) 180%);
+  box-shadow: inset 0 1px 0 var(--kali-bevel-top), inset 0 -1px 0 var(--kali-bevel-bottom), var(--kali-depth-sm);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.kali-card-3d-hover:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 var(--kali-bevel-top), var(--kali-depth-md);
+}
+
+.kali-well-3d {
+  box-shadow: var(--kali-well-shadow);
+}
+
+.kali-btn-primary-3d {
+  background: linear-gradient(180deg, var(--kali-accent-soft) 0%, var(--kali-accent) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), inset 0 -1px 0 rgba(0, 0, 0, 0.25), var(--kali-accent-glow);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
+}
+
+.kali-btn-primary-3d:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+}
+
+.kali-btn-primary-3d:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 
 ::-webkit-scrollbar {

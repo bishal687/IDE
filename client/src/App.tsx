@@ -6,6 +6,7 @@ import { CommandPalette, type PaletteCommand } from './components/CommandPalette
 import { ModelsAndKiloView } from './components/ModelsAndKiloView';
 import { SidebarExplorer } from './components/SidebarExplorer';
 import { TopBar } from './components/TopBar';
+import { WorkspaceArchitecture3D } from './components/WorkspaceArchitecture3D';
 import type {
   AgentMode,
   AgentRole,
@@ -203,7 +204,9 @@ export default function App() {
         { path: data.path, name, content: data.content, savedContent: data.content },
       ]);
       setActiveTabPath(data.path);
-      if (activeView === 'models' || activeView === 'history') setActiveView('agent');
+      if (activeView === 'models' || activeView === 'history' || activeView === 'spatial') {
+        setActiveView('agent');
+      }
     },
     [tabs, activeView]
   );
@@ -264,7 +267,7 @@ export default function App() {
         title: relPath || workspaceRootName,
         content: data.diff || '',
       });
-      if (activeView === 'models' || activeView === 'history') {
+      if (activeView === 'models' || activeView === 'history' || activeView === 'spatial') {
         setActiveView('editor');
       }
     }
@@ -360,6 +363,7 @@ export default function App() {
     () => [
       { id: 'view-agent', label: 'Switch to Workspace (Chat + Editor)', run: () => setActiveView('agent') },
       { id: 'view-editor', label: 'Switch to Full Editor View', run: () => setActiveView('editor') },
+      { id: 'view-spatial', label: 'Switch to 3D Spatial Architecture', run: () => setActiveView('spatial') },
       { id: 'view-models', label: 'Open Ollama & Kilo Manager', run: () => setActiveView('models') },
       { id: 'view-history', label: 'Open Session History', run: () => setActiveView('history') },
       { id: 'new-session', label: 'Start New AI Chat Session', run: handleNewSession },
@@ -532,6 +536,35 @@ export default function App() {
           />
         )}
 
+        {activeView === 'spatial' && (
+          <WorkspaceArchitecture3D
+            rootName={workspaceRootName}
+            tree={tree}
+            gitStatus={gitStatus}
+            ollamaStatus={ollamaStatus}
+            kiloStatus={kiloStatus}
+            activeTabPath={activeTabPath}
+            activeModel={activeSession?.model || ''}
+            theme={theme}
+            onOpenFile={(p) => void openFile(p)}
+            onOpenDiff={(p) => void handleOpenDiff(p)}
+            onAskAboutNode={(label, targetPath) => {
+              setQueuedPrompt({
+                id: `q-3d-${Date.now()}`,
+                text: `Analyze \`${targetPath}\` (${label}) in this workspace: explain its architecture, responsibilities, and any improvements.`,
+                role: 'architect',
+                attachment: {
+                  id: `spatial-${targetPath}`,
+                  label: targetPath,
+                  content: `Selected 3D spatial node: ${targetPath}`,
+                },
+              });
+              setActiveView('agent');
+            }}
+            onOpenModelsView={() => setActiveView('models')}
+          />
+        )}
+
         {activeView === 'models' && (
           <ModelsAndKiloView
             ollamaBaseUrl={ollamaBaseUrl}
@@ -573,7 +606,7 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="divide-y divide-[var(--kali-border)] rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)]">
+              <div className="kali-card-3d divide-y divide-[var(--kali-border)] rounded-xl border border-[var(--kali-border)]">
                 {sessions.map((sess) => {
                   const isActive = sess.id === activeSession?.id;
                   return (

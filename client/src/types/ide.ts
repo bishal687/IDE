@@ -1,4 +1,4 @@
-export type WorkspaceView = 'agent' | 'editor' | 'models' | 'history';
+export type WorkspaceView = 'agent' | 'editor' | 'spatial' | 'models' | 'history';
 export type SidebarTab = 'files' | 'search' | 'git';
 export type ChatBackend = 'ollama' | 'kilo';
 export type AgentMode = 'code' | 'plan' | 'ask' | 'debug';

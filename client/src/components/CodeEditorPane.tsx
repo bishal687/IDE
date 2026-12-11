@@ -81,7 +81,7 @@ export function CodeEditorPane({
   if (diffView) {
     return (
       <main className="flex min-w-0 flex-1 flex-col bg-[var(--kali-editor-bg)]">
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-4">
+        <div className="kali-panel-3d flex h-10 shrink-0 items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-4">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--kali-text)]">
             <span className="font-mono">{diffView.title}</span>
             <span className="text-[var(--kali-text-faint)]">·</span>
@@ -95,7 +95,7 @@ export function CodeEditorPane({
             Back to Editor
           </button>
         </div>
-        <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-5">
+        <div className="kali-well-3d flex-1 overflow-auto p-4 font-mono text-xs leading-5">
           {diffView.content.trim() ? (
             diffView.content.split('\n').map((ln, idx) => {
               const cls = ln.startsWith('+') && !ln.startsWith('+++')
@@ -122,7 +122,7 @@ export function CodeEditorPane({
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-[var(--kali-editor-bg)]">
       {/* Editor tab strip + contextual AI actions */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-2">
+      <div className="kali-panel-3d flex h-10 shrink-0 items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-2">
         <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
           {tabs.map((tab) => {
             const active = tab.path === activeTabPath;
@@ -256,7 +256,7 @@ export function CodeEditorPane({
       {/* Editor Surface */}
       {activeTab ? (
         <>
-          <div className="flex min-h-0 flex-1 overflow-auto font-mono text-xs leading-5">
+          <div className="kali-well-3d flex min-h-0 flex-1 overflow-auto font-mono text-xs leading-5">
             <div className="select-none border-r border-[var(--kali-border)] bg-[var(--kali-sidebar)] px-3 py-3 text-right text-[var(--kali-text-faint)]">
               {lines.map((_, i) => (
                 <div key={i}>{i + 1}</div>

@@ -143,10 +143,10 @@ export function SidebarExplorer({
   };
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--kali-border)] bg-[var(--kali-sidebar)]">
+    <aside className="kali-panel-3d relative z-10 flex w-64 shrink-0 flex-col border-r border-[var(--kali-border)] bg-[var(--kali-sidebar)]">
       {/* Segmented panel selector */}
       <div className="flex items-center justify-between border-b border-[var(--kali-border)] px-2.5 py-2">
-        <div className="flex w-full items-center gap-1 rounded-lg bg-[var(--kali-surface-alt)] p-1">
+        <div className="kali-well-3d flex w-full items-center gap-1 rounded-lg bg-[var(--kali-surface-alt)] p-1">
           {(
             [
               { id: 'files', label: 'Files' },
@@ -312,7 +312,7 @@ export function SidebarExplorer({
                     type="button"
                     disabled={committing || !commitMessage.trim()}
                     onClick={() => void submitCommit()}
-                    className="flex-1 rounded-md bg-[var(--kali-accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--kali-accent-soft)] disabled:opacity-45"
+                    className="kali-btn-primary-3d flex-1 rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
                   >
                     {committing ? 'Committing...' : 'Commit Staged'}
                   </button>

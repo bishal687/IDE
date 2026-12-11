@@ -680,13 +680,14 @@ QPushButton[secondary="true"]:hover {{
     border-color: {t["border_strong"]};
 }}
 QPushButton[primary="true"] {{
-    background-color: {t["accent"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["accent_soft"]}, stop:1 {t["accent"]});
     color: {primary_fg};
-    border: 1px solid transparent;
+    border: 1px solid {t["accent_border"]};
+    border-top-color: {_rgba("#ffffff", 0.28)};
     font-weight: 600;
 }}
 QPushButton[primary="true"]:hover {{
-    background-color: {t["accent_soft"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["accent_soft"]}, stop:1 {t["accent_soft"]});
 }}
 QPushButton[primary="true"]:disabled {{
     background-color: {t["surface_alt"]};
@@ -852,15 +853,15 @@ QProgressBar::chunk {{
 
 /* Header toolbar */
 QToolBar#appHeaderBar {{
-    background: {t["sidebar"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface"]}, stop:1 {t["sidebar"]});
     border: none;
-    border-bottom: 1px solid {t["border"]};
+    border-bottom: 1px solid {t["border_strong"]};
     padding: 0 6px;
     spacing: 0;
     min-height: {PANEL["toolbar"]}px;
 }}
 QFrame#appHeader {{
-    background: {t["sidebar"]};
+    background: transparent;
     border: none;
 }}
 
@@ -873,8 +874,9 @@ QWidget#contextBody {{
     background: {t["panel"]};
 }}
 QFrame#contextCard, QFrame#panelCard, QFrame#settingsCard {{
-    background: {t["surface"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface"]}, stop:1 {t["panel"]});
     border: 1px solid {t["border"]};
+    border-top-color: {t["border_strong"]};
     border-radius: {RADIUS["lg"]}px;
 }}
 QPushButton#contextFile {{
@@ -976,9 +978,10 @@ QLabel#planStepRow {{
 
 /* Chat starters, context chips & inline code actions */
 QPushButton#starterBtn {{
-    background: {t["surface_alt"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_alt"]}, stop:1 {t["surface"]});
     color: {t["text"]};
     border: 1px solid {t["border"]};
+    border-top-color: {t["border_strong"]};
     border-radius: {RADIUS["md"]}px;
     padding: 7px 12px;
     text-align: left;
@@ -986,7 +989,7 @@ QPushButton#starterBtn {{
     font-weight: 500;
 }}
 QPushButton#starterBtn:hover {{
-    background: {t["surface_hover"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface_hover"]}, stop:1 {t["surface_alt"]});
     border-color: {t["accent_border"]};
 }}
 QPushButton#contextChip {{
@@ -1433,8 +1436,9 @@ QWidget#chatComposerWrapper {{
     border-top: 1px solid {t["border"]};
 }}
 QFrame#chatComposer {{
-    background: {t["chat_composer_bg"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["surface"]}, stop:1 {t["chat_composer_bg"]});
     border: 1px solid {t["border_strong"]};
+    border-top-color: {_rgba("#ffffff", 0.12) if not is_light else t["border_strong"]};
     border-radius: {RADIUS["lg"]}px;
 }}
 QFrame#chatComposer:focus-within {{
@@ -1493,7 +1497,7 @@ QFrame#messageBubble {{
     border: 1px solid transparent;
 }}
 QFrame#messageBubble[kind="user"] {{
-    background: {t["chat_user_bg"]};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t["chat_user_bg"]}, stop:1 {t["surface"]});
     border-color: {t["chat_user_border"]};
 }}
 QFrame#messageBubble[kind="assistant"] {{

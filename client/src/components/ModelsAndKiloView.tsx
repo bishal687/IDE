@@ -500,7 +500,7 @@ export function ModelsAndKiloView({
             <button
               type="button"
               onClick={() => void runRefresh()}
-              className="flex items-center gap-1.5 rounded-md bg-[var(--kali-accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--kali-accent-soft)]"
+              className="kali-btn-primary-3d flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-white"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -528,7 +528,7 @@ export function ModelsAndKiloView({
           {/* LEFT COLUMN: OLLAMA */}
           <div className="space-y-5">
             {/* Pull Model + Quick Tools */}
-            <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-4 space-y-3">
+            <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Download className="h-4 w-4 text-[var(--kali-accent-soft)]" />
@@ -633,7 +633,7 @@ export function ModelsAndKiloView({
             </div>
 
             {/* Running Models in VRAM */}
-            <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-4 space-y-3">
+            <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-[var(--kali-accent-soft)]" />
                 <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
@@ -675,7 +675,7 @@ export function ModelsAndKiloView({
             </div>
 
             {/* Installed Local Models */}
-            <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-4 space-y-3">
+            <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Layers className="h-4 w-4 text-[var(--kali-accent-soft)]" />
@@ -879,7 +879,7 @@ export function ModelsAndKiloView({
           {/* RIGHT COLUMN: KILO CODE INTEGRATION */}
           <div className="space-y-5">
             {/* Kilo CLI & Provider Sync */}
-            <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-4 space-y-3">
+            <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Wrench className="h-4 w-4 text-[var(--kali-accent-soft)]" />
@@ -974,7 +974,7 @@ export function ModelsAndKiloView({
             </div>
 
             {/* MCP Servers Manager */}
-            <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-4 space-y-3">
+            <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <Server className="h-4 w-4 text-[var(--kali-accent-soft)]" />
                 <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">
@@ -1076,7 +1076,7 @@ export function ModelsAndKiloView({
             </div>
 
             {/* Kilo Rules Manager */}
-            <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-4 space-y-3">
+            <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-[var(--kali-accent-soft)]" />
                 <h2 className="font-display text-sm font-semibold text-[var(--kali-text)]">

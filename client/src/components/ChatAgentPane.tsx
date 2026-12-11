@@ -945,7 +945,7 @@ export function ChatAgentPane({
                     onChangeRole(task.role);
                     void handleSend(task.prompt);
                   }}
-                  className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-3 text-left transition-colors hover:border-[var(--kali-border-strong)] hover:bg-[var(--kali-surface-alt)]"
+                  className="kali-card-3d kali-card-3d-hover rounded-lg border border-[var(--kali-border)] p-3 text-left hover:border-[var(--kali-border-strong)]"
                 >
                   <div className="text-xs font-semibold text-[var(--kali-text)]">{task.label}</div>
                   <div className="mt-1 line-clamp-2 text-[11px] leading-4 text-[var(--kali-text-muted)]">
@@ -960,7 +960,7 @@ export function ChatAgentPane({
             if (msg.role === 'user') {
               return (
                 <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-lg border border-[var(--kali-user-border)] bg-[var(--kali-user-bg)] px-3.5 py-2.5 text-[13px] leading-5 text-[var(--kali-text)]">
+                  <div className="kali-panel-3d max-w-[85%] rounded-lg border border-[var(--kali-user-border)] bg-[var(--kali-user-bg)] px-3.5 py-2.5 text-[13px] leading-5 text-[var(--kali-text)]">
                     <div className="whitespace-pre-wrap">{msg.content}</div>
                     <div className="mt-1 text-right font-mono text-[10px] text-[var(--kali-text-faint)]">
                       {msg.timestamp}
@@ -988,7 +988,7 @@ export function ChatAgentPane({
             return (
               <div
                 key={msg.id}
-                className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-4 space-y-3"
+                className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-4 space-y-3"
               >
                 {/* Header metadata (plain unboxed text) */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--kali-text-muted)]">
@@ -1053,7 +1053,7 @@ export function ChatAgentPane({
                       return (
                         <div
                           key={tool.id}
-                          className="rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface-alt)] p-2.5 text-xs space-y-2"
+                          className="kali-well-3d rounded-md border border-[var(--kali-border)] bg-[var(--kali-surface-alt)] p-2.5 text-xs space-y-2"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-2">
@@ -1166,7 +1166,7 @@ export function ChatAgentPane({
                       ) : (
                         <div
                           key={idx}
-                          className="overflow-hidden rounded-md border border-[var(--kali-border)] bg-[var(--kali-editor-bg)]"
+                          className="kali-well-3d overflow-hidden rounded-md border border-[var(--kali-border)] bg-[var(--kali-editor-bg)]"
                         >
                           <div className="flex items-center justify-between border-b border-[var(--kali-border)] bg-[var(--kali-surface-alt)] px-3 py-1.5 text-[11px]">
                             <span className="font-mono text-[var(--kali-text-muted)]">
@@ -1288,7 +1288,7 @@ export function ChatAgentPane({
           </div>
         )}
 
-        <div className="rounded-lg border border-[var(--kali-border)] bg-[var(--kali-surface)] p-2.5 focus-within:border-[var(--kali-accent)]">
+        <div className="kali-card-3d rounded-lg border border-[var(--kali-border)] p-2.5 focus-within:border-[var(--kali-accent)]">
           <textarea
             rows={3}
             value={composer}
@@ -1377,7 +1377,7 @@ export function ChatAgentPane({
                   type="button"
                   disabled={!composer.trim()}
                   onClick={() => void handleSend()}
-                  className="flex items-center gap-1.5 rounded-md bg-[var(--kali-accent)] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--kali-accent-soft)] disabled:opacity-45"
+                  className="kali-btn-primary-3d flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-45"
                 >
                   <Send className="h-3.5 w-3.5" />
                   <span>Send</span>
